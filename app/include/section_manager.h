@@ -43,7 +43,7 @@ public:
     TextSection* getSectionAt(size_t index) const;
 
     // ----- Save/Load Operations -----
-    bool saveToFile(const std::string& filepath) const;
+    bool saveToFile(const std::string& filepath, const std::string& title = "") const;
     bool loadFromFile(const std::string& filepath);
 
     // ----- Section Data Access -----

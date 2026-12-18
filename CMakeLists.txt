@@ -130,13 +130,13 @@ if(CMAKE_BUILD_TYPE STREQUAL "Coverage")
             COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
             
             # Capture coverage data with recommended flags
-            COMMAND ${LCOV} --directory . --capture --output-file coverage.info --rc geninfo_unexecuted_blocks=0 --ignore-errors mismatch
+            COMMAND ${LCOV} --directory . --capture --output-file coverage.info --rc geninfo_unexecuted_blocks=0 --ignore-errors mismatch,inconsistent
             
             # Remove system headers and test files from coverage
-            COMMAND ${LCOV} --remove coverage.info '/usr/*' '*/tests/*' '*/_deps/*' --output-file coverage.info --rc geninfo_unexecuted_blocks=0
+            COMMAND ${LCOV} --remove coverage.info '/usr/*' '*/tests/*' '*/_deps/*' --output-file coverage.info --rc geninfo_unexecuted_blocks=0 --ignore-errors inconsistent
             
             # Generate HTML report
-            COMMAND ${GENHTML} coverage.info --output-directory ${CMAKE_BINARY_DIR}/coverage --ignore-errors unmapped
+            COMMAND ${GENHTML} coverage.info --output-directory ${CMAKE_BINARY_DIR}/coverage --ignore-errors unmapped,inconsistent
             
             COMMAND ${CMAKE_COMMAND} -E echo "Coverage report generated in ${CMAKE_BINARY_DIR}/coverage/index.html"
             

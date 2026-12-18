@@ -53,7 +53,9 @@ private:
     static void onAbout(GtkMenuItem* item, gpointer user_data);
 
     // ----- Helper Methods -----
-    bool promptSaveIfNeeded();
+    bool promptSaveIfNeeded(); // False if the user cancelled
+    bool saveSet(); // False if cancelled or failed
+    void markChanged();
     void updateTitle();
 
     // ----- State Tracking -----

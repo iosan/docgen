@@ -23,6 +23,11 @@ MainWindow::MainWindow(GtkApplication* app)
 
     createMenuBar();
     createUI();
+
+    // Offer to save before the window is closed
+    g_signal_connect(window_, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer data) -> gboolean {
+        return !static_cast<MainWindow*>(data)->promptSaveIfNeeded();
+    }), this);
 }
 
 MainWindow::~MainWindow() {
@@ -352,7 +357,7 @@ void MainWindow::createUI() {
     // Connect signal to update preview when document title changes
     g_signal_connect(document_title_entry_, "changed", G_CALLBACK(+[](GtkEntry*, gpointer data) {
         MainWindow* window = static_cast<MainWindow*>(data);
-        window->updatePreview();
+        window->markChanged();
     }), this);
 
     // Frame for text sections
@@ -400,9 +405,9 @@ void MainWindow::createUI() {
     // Create section manager
     section_manager_ = std::make_unique<SectionManager>(text_container, order_box);
     
-    // Set callback to update preview when content changes
+    // Track unsaved changes and update preview when content changes
     section_manager_->setOnContentChangedCallback([this]() {
-        updatePreview();
+        markChanged();
     });
 }
 
@@ -436,8 +441,6 @@ void MainWindow::onAddSection(GtkMenuItem* item, gpointer user_data) {
             std::string content = window->text_viewer_.loadFile(filename);
             std::string header = basename;
             window->section_manager_->addSection(header, content);
-            window->has_unsaved_changes_ = true;
-            window->updatePreview();
         } catch (const std::exception& e) {
             std::cerr << "Error: " << e.what() << std::endl;
             GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
@@ -463,50 +466,7 @@ void MainWindow::onCreateDoc(GtkMenuItem* item, gpointer user_data) {
     
     // First, ensure the set is saved
     if (window->current_set_file_.empty() || window->has_unsaved_changes_) {
-        // Prompt to save the set first
-        GtkWidget* dialog = gtk_file_chooser_dialog_new("Save Section Set",
-                                                         window->getWindow(),
-                                                         GTK_FILE_CHOOSER_ACTION_SAVE,
-                                                         "_Cancel", GTK_RESPONSE_CANCEL,
-                                                         "_Save", GTK_RESPONSE_ACCEPT,
-                                                         NULL);
-        
-        if (!window->current_set_file_.empty()) {
-            gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dialog), window->current_set_file_.c_str());
-        }
-        
-        gint response = gtk_dialog_run(GTK_DIALOG(dialog));
-        gchar* filename = NULL;
-        
-        if (response == GTK_RESPONSE_ACCEPT) {
-            filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        }
-        
-        // Destroy dialog immediately after getting response
-        gtk_widget_destroy(dialog);
-        
-        if (response == GTK_RESPONSE_ACCEPT && filename) {
-            if (window->section_manager_->saveToFile(filename)) {
-                window->current_set_file_ = filename;
-                window->has_unsaved_changes_ = false;
-                window->updateTitle();
-            } else {
-                g_free(filename);
-                
-                GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                                 GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                                 GTK_MESSAGE_ERROR,
-                                                                 GTK_BUTTONS_OK,
-                                                                 "Failed to save section set.");
-                gtk_dialog_run(GTK_DIALOG(error_dialog));
-                gtk_widget_destroy(error_dialog);
-                return;
-            }
-            
-            g_free(filename);
-        } else {
-            return; // User cancelled
-        }
+        if (!window->saveSet()) return;
     }
     
     // Now create the AsciiDoc file
@@ -600,50 +560,7 @@ void MainWindow::onCreateMarkdown(GtkMenuItem* item, gpointer user_data) {
     
     // First, ensure the set is saved
     if (window->current_set_file_.empty() || window->has_unsaved_changes_) {
-        // Prompt to save the set first
-        GtkWidget* dialog = gtk_file_chooser_dialog_new("Save Section Set",
-                                                         window->getWindow(),
-                                                         GTK_FILE_CHOOSER_ACTION_SAVE,
-                                                         "_Cancel", GTK_RESPONSE_CANCEL,
-                                                         "_Save", GTK_RESPONSE_ACCEPT,
-                                                         NULL);
-        
-        if (!window->current_set_file_.empty()) {
-            gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dialog), window->current_set_file_.c_str());
-        }
-        
-        gint response = gtk_dialog_run(GTK_DIALOG(dialog));
-        gchar* filename = NULL;
-        
-        if (response == GTK_RESPONSE_ACCEPT) {
-            filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        }
-        
-        // Destroy dialog immediately after getting response
-        gtk_widget_destroy(dialog);
-        
-        if (response == GTK_RESPONSE_ACCEPT && filename) {
-            if (window->section_manager_->saveToFile(filename)) {
-                window->current_set_file_ = filename;
-                window->has_unsaved_changes_ = false;
-                window->updateTitle();
-            } else {
-                g_free(filename);
-                
-                GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                                 GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                                 GTK_MESSAGE_ERROR,
-                                                                 GTK_BUTTONS_OK,
-                                                                 "Failed to save section set.");
-                gtk_dialog_run(GTK_DIALOG(error_dialog));
-                gtk_widget_destroy(error_dialog);
-                return;
-            }
-            
-            g_free(filename);
-        } else {
-            return; // User cancelled
-        }
+        if (!window->saveSet()) return;
     }
     
     // Now create the Markdown file
@@ -734,17 +651,24 @@ void MainWindow::onCreateMarkdown(GtkMenuItem* item, gpointer user_data) {
 void MainWindow::onClearAll(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
+    if (!window->promptSaveIfNeeded()) {
+        return; // User cancelled
+    }
     window->section_manager_->clearAll();
     // Clear the document title field
     gtk_entry_set_text(GTK_ENTRY(window->document_title_entry_), "");
     window->has_unsaved_changes_ = false;
     window->current_set_file_ = "";
+    window->updateTitle();
     window->updatePreview();
 }
 
 void MainWindow::onQuit(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
+    if (!window->promptSaveIfNeeded()) {
+        return; // User cancelled
+    }
     GtkApplication* app = gtk_window_get_application(window->getWindow());
     g_application_quit(G_APPLICATION(app));
 }
@@ -765,10 +689,12 @@ void MainWindow::onAbout(GtkMenuItem* item, gpointer user_data) {
 
 void MainWindow::onSaveSet(GtkMenuItem* item, gpointer user_data) {
     (void)item;
-    MainWindow* window = static_cast<MainWindow*>(user_data);
-    
+    static_cast<MainWindow*>(user_data)->saveSet();
+}
+
+bool MainWindow::saveSet() {
     GtkWidget* dialog = gtk_file_chooser_dialog_new("Save Section Set",
-                                                     window->getWindow(),
+                                                     getWindow(),
                                                      GTK_FILE_CHOOSER_ACTION_SAVE,
                                                      "_Cancel", GTK_RESPONSE_CANCEL,
                                                      "_Save", GTK_RESPONSE_ACCEPT,
@@ -777,47 +703,40 @@ void MainWindow::onSaveSet(GtkMenuItem* item, gpointer user_data) {
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog), TRUE);
     
     // Set default filename if we have a current file
-    if (!window->current_set_file_.empty()) {
-        gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dialog), window->current_set_file_.c_str());
+    if (!current_set_file_.empty()) {
+        gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dialog), current_set_file_.c_str());
     } else {
         gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), "section_set.docgenset");
     }
     
+    gchar* filename = NULL;
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
-        gchar* filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        
-        // First save sections to get content
-        if (window->section_manager_->saveToFile(filename)) {
-            // Prepend document title to file
-            std::string doc_title = window->getDocumentTitle();
-            if (doc_title != "Default title") {
-                std::ifstream input(filename);
-                std::string content((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-                input.close();
-                
-                std::ofstream output(filename);
-                output << "[DOCUMENT_TITLE:" << doc_title << "]\n";
-                output << content;
-                output.close();
-            }
-            
-            window->current_set_file_ = filename;
-            window->has_unsaved_changes_ = false;
-            window->updateTitle();
-        } else {
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_OK,
-                                                             "Failed to save section set to file.");
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
-        }
-        
-        g_free(filename);
+        filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+    }
+    gtk_widget_destroy(dialog);
+    
+    if (!filename) {
+        return false; // User cancelled
     }
     
-    gtk_widget_destroy(dialog);
+    // Save the title as entered, without the "Default title" fallback
+    bool saved = section_manager_->saveToFile(filename, gtk_entry_get_text(GTK_ENTRY(document_title_entry_)));
+    if (saved) {
+        current_set_file_ = filename;
+        has_unsaved_changes_ = false;
+        updateTitle();
+    } else {
+        GtkWidget* error_dialog = gtk_message_dialog_new(getWindow(),
+                                                         GTK_DIALOG_DESTROY_WITH_PARENT,
+                                                         GTK_MESSAGE_ERROR,
+                                                         GTK_BUTTONS_OK,
+                                                         "Failed to save section set to file.");
+        gtk_dialog_run(GTK_DIALOG(error_dialog));
+        gtk_widget_destroy(error_dialog);
+    }
+    
+    g_free(filename);
+    return saved;
 }
 
 void MainWindow::onOpenSet(GtkMenuItem* item, gpointer user_data) {
@@ -841,13 +760,12 @@ void MainWindow::onOpenSet(GtkMenuItem* item, gpointer user_data) {
         
         if (window->section_manager_->loadFromFile(filename)) {
             window->current_set_file_ = filename;
-            window->has_unsaved_changes_ = false;
             window->updateTitle();
-            // Load document title from the loaded file
+            // Load document title from the loaded file (empty if it has none)
             std::string doc_title = window->section_manager_->getLoadedDocumentTitle();
-            if (!doc_title.empty()) {
-                gtk_entry_set_text(GTK_ENTRY(window->document_title_entry_), doc_title.c_str());
-            }
+            gtk_entry_set_text(GTK_ENTRY(window->document_title_entry_), doc_title.c_str());
+            // Loading fires change callbacks, so reset this last
+            window->has_unsaved_changes_ = false;
             window->updatePreview();
         } else {
             GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
@@ -874,7 +792,7 @@ bool MainWindow::promptSaveIfNeeded() {
                                                GTK_DIALOG_DESTROY_WITH_PARENT,
                                                GTK_MESSAGE_QUESTION,
                                                GTK_BUTTONS_NONE,
-                                               "Save changes before opening a new set?");
+                                               "Save changes to the current set?");
     
     gtk_dialog_add_buttons(GTK_DIALOG(dialog),
                           "_Don't Save", GTK_RESPONSE_NO,
@@ -886,9 +804,8 @@ bool MainWindow::promptSaveIfNeeded() {
     gtk_widget_destroy(dialog);
     
     if (response == GTK_RESPONSE_YES) {
-        // Save the file
-        onSaveSet(nullptr, this);
-        return true;
+        // Cancelling or failing to save must not discard the changes
+        return saveSet();
     } else if (response == GTK_RESPONSE_NO) {
         // Don't save, continue
         return true;
@@ -1004,6 +921,11 @@ code { background: #f0f0f0; padding: 2px 4px; border-radius: 3px; }
     
     html += "</body></html>";
     return html;
+}
+
+void MainWindow::markChanged() {
+    has_unsaved_changes_ = true;
+    updatePreview();
 }
 
 void MainWindow::updatePreview() {

@@ -9,6 +9,52 @@ static GtkTargetEntry target_list[] = {
     { (gchar*)"GTK_LIST_BOX_ROW", GTK_TARGET_SAME_APP, 0 }
 };
 
+// ----- .docgenset format helpers -----
+static const std::string END_SECTION_TAG = "[END_SECTION]";
+
+// True for "[END_SECTION]" preceded by any number of backslashes. Such content
+// lines get one extra backslash on save, which is removed again on load.
+static bool isEndTagWithEscapes(const std::string& line) {
+    size_t start = line.find_first_not_of('\\');
+    return start != std::string::npos && line.compare(start, std::string::npos, END_SECTION_TAG) == 0;
+}
+
+static std::string escapeContent(const std::string& content) {
+    std::string result;
+    size_t pos = 0;
+    while (true) {
+        size_t newline = content.find('\n', pos);
+        std::string line = content.substr(pos, newline == std::string::npos ? newline : newline - pos);
+        if (isEndTagWithEscapes(line)) result += '\\';
+        result += line;
+        if (newline == std::string::npos) return result;
+        result += '\n';
+        pos = newline + 1;
+    }
+}
+
+// Tag values occupy a single line
+static std::string singleLine(std::string value) {
+    std::replace_if(value.begin(), value.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');
+    return value;
+}
+
+// Parses "[NAME:value]"; the value may itself contain ']'
+static bool parseTag(const std::string& line, const std::string& name, std::string& value) {
+    std::string prefix = "[" + name + ":";
+    if (line.compare(0, prefix.size(), prefix) != 0) return false;
+    size_t end = line.rfind(']');
+    if (end == std::string::npos) end = line.size();
+    value = line.substr(prefix.size(), end - prefix.size());
+    return true;
+}
+
+static int parseLevel(const std::string& value) {
+    if (value == "1") return 1;
+    if (value == "3") return 3;
+    return 2;
+}
+
 SectionManager::SectionManager(GtkWidget* text_container, GtkWidget* order_box)
     : text_container_(text_container), order_box_(order_box),
       section_counter_(0), main_section_(nullptr),
@@ -469,14 +515,15 @@ std::string SectionManager::generateMarkdown(const std::string& title) const {
     return result;
 }
 
-bool SectionManager::saveToFile(const std::string& filepath) const {
+bool SectionManager::saveToFile(const std::string& filepath, const std::string& title) const {
     std::ofstream file(filepath);
     if (!file.is_open()) {
         return false;
     }
     
-    // Save document title (stored separately by main window, so we don't save it here)
-    // The main window will need to handle this
+    if (!title.empty()) {
+        file << "[DOCUMENT_TITLE:" << singleLine(title) << "]\n";
+    }
     
     // Get sections in current order
     GList* text_children = gtk_container_get_children(GTK_CONTAINER(text_container_));
@@ -518,13 +565,13 @@ bool SectionManager::saveToFile(const std::string& filepath) const {
                         std::string section_type = section->getSectionType();
                         
                         // Write section header
-                        file << "[SECTION:" << header << "]\n";
-                        file << "[HEADLINE:" << headline << "]\n";
+                        file << "[SECTION:" << singleLine(header) << "]\n";
+                        file << "[HEADLINE:" << singleLine(headline) << "]\n";
                         file << "[LEVEL:" << level << "]\n";
                         file << "[TYPE:" << section_type << "]\n";
                         // Write content
-                        file << content << "\n";
-                        file << "[END_SECTION]\n\n";
+                        file << escapeContent(content) << "\n";
+                        file << END_SECTION_TAG << "\n\n";
                         
                         g_free(content);
                     }
@@ -536,7 +583,7 @@ bool SectionManager::saveToFile(const std::string& filepath) const {
     
     g_list_free(text_children);
     file.close();
-    return true;
+    return !file.fail();
 }
 
 bool SectionManager::loadFromFile(const std::string& filepath) {
@@ -556,40 +603,27 @@ bool SectionManager::loadFromFile(const std::string& filepath) {
     std::string current_content;
     std::string document_title;
     bool in_section = false;
+    bool in_content = false;  // Past the section's tags: only the end tag is special
+    std::string value;
     
     while (std::getline(file, line)) {
-        if (line.find("[DOCUMENT_TITLE:") == 0) {
-            // Extract document title (will be handled by main window)
-            size_t start = line.find(":") + 1;
-            size_t end = line.find("]");
-            document_title = line.substr(start, end - start);
-        } else if (line.find("[SECTION:") == 0) {
-            // Extract header
-            size_t start = line.find(":") + 1;
-            size_t end = line.find("]");
-            current_header = line.substr(start, end - start);
-            current_content.clear();
-            current_headline.clear();
-            current_level = 2;
-            current_type = "text";
-            in_section = true;
-        } else if (line.find("[HEADLINE:") == 0) {
-            // Extract headline
-            size_t start = line.find(":") + 1;
-            size_t end = line.find("]");
-            current_headline = line.substr(start, end - start);
-        } else if (line.find("[LEVEL:") == 0) {
-            // Extract level
-            size_t start = line.find(":") + 1;
-            size_t end = line.find("]");
-            current_level = std::stoi(line.substr(start, end - start));
-        } else if (line.find("[TYPE:") == 0) {
-            // Extract type
-            size_t start = line.find(":") + 1;
-            size_t end = line.find("]");
-            current_type = line.substr(start, end - start);
-        } else if (line == "[END_SECTION]") {
-            if (in_section && !current_header.empty()) {
+        if (!in_section) {
+            if (parseTag(line, "DOCUMENT_TITLE", value)) {
+                document_title = value;  // Will be handled by main window
+            } else if (parseTag(line, "SECTION", value)) {
+                current_header = value;
+                in_section = true;
+                in_content = false;
+            }
+        } else if (!in_content && parseTag(line, "HEADLINE", value)) {
+            current_headline = value;
+        } else if (!in_content && parseTag(line, "LEVEL", value)) {
+            current_level = parseLevel(value);
+        } else if (!in_content && parseTag(line, "TYPE", value)) {
+            current_type = value;
+            in_content = true;  // TYPE is always the last tag
+        } else if (line == END_SECTION_TAG) {
+            if (!current_header.empty()) {
                 // Remove trailing newline if present
                 if (!current_content.empty() && current_content.back() == '\n') {
                     current_content.pop_back();
@@ -608,8 +642,9 @@ bool SectionManager::loadFromFile(const std::string& filepath) {
             current_level = 2;
             current_type = "text";
             current_content.clear();
-        } else if (in_section) {
-            current_content += line + "\n";
+        } else {
+            in_content = true;
+            current_content += (isEndTagWithEscapes(line) ? line.substr(1) : line) + "\n";
         }
     }
     

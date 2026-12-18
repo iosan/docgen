@@ -9,6 +9,13 @@ extern "C" {
 static void activate(GtkApplication* app, gpointer user_data) {
     (void)user_data;
     
+    // Launching the app again re-activates this instance: reuse its window
+    auto* existing = static_cast<MainWindow*>(g_object_get_data(G_OBJECT(app), "main_window"));
+    if (existing) {
+        gtk_window_present(existing->getWindow());
+        return;
+    }
+    
     MainWindow* main_window = new MainWindow(app);
     main_window->show();
     

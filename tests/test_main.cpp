@@ -549,6 +549,50 @@ TEST_F(SectionManagerTest, LoadedDocumentTitle) {
     std::remove(filename.c_str());
 }
 
+TEST_F(SectionManagerTest, SaveAndLoadDocumentTitle) {
+    std::string filename = "test_title_roundtrip.docgenset";
+    manager->addSection("a.txt", "Content");
+    EXPECT_TRUE(manager->saveToFile(filename, "Title [draft] v2"));
+    EXPECT_TRUE(manager->loadFromFile(filename));
+    EXPECT_EQ(manager->getLoadedDocumentTitle(), "Title [draft] v2");
+    EXPECT_EQ(manager->getSectionCount(), 1);
+    std::remove(filename.c_str());
+}
+
+TEST_F(SectionManagerTest, SaveAndLoadContentResemblingTags) {
+    std::string filename = "test_tag_content.docgenset";
+    std::string content = "[HEADLINE:x]\n[LEVEL:abc]\n[TYPE:box]\n[SECTION:y]\n"
+                          "[DOCUMENT_TITLE:z]\n[END_SECTION]\n\\[END_SECTION]\nlast\n";
+    manager->addSection("a[1].txt", content);
+    manager->getSectionAt(0)->setHeadline("Array a[0] and b[1]!");
+    std::string before = manager->generateMarkdown();
+    
+    EXPECT_TRUE(manager->saveToFile(filename));
+    EXPECT_TRUE(manager->loadFromFile(filename));
+    
+    ASSERT_EQ(manager->getSectionCount(), 1);
+    EXPECT_EQ(manager->getSectionAt(0)->getHeader(), "a[1].txt");
+    EXPECT_EQ(manager->getSectionAt(0)->getHeadline(), "Array a[0] and b[1]!");
+    EXPECT_EQ(manager->getSectionAt(0)->getSectionType(), "text");
+    EXPECT_EQ(manager->getLoadedDocumentTitle(), "");
+    EXPECT_NE(before.find(content), std::string::npos);
+    EXPECT_EQ(manager->generateMarkdown(), before);
+    std::remove(filename.c_str());
+}
+
+TEST_F(SectionManagerTest, LoadMalformedLevelFallsBackToDefault) {
+    std::string filename = "test_bad_level.docgenset";
+    for (const char* level : {"abc", "", "99999999999999", "7"}) {
+        std::ofstream file(filename);
+        file << "[SECTION:a.txt]\n[HEADLINE:h]\n[LEVEL:" << level << "]\n[TYPE:text]\nc\n[END_SECTION]\n";
+        file.close();
+        EXPECT_TRUE(manager->loadFromFile(filename));
+        ASSERT_EQ(manager->getSectionCount(), 1);
+        EXPECT_EQ(manager->getSectionAt(0)->getHeadlineLevel(), 2);
+    }
+    std::remove(filename.c_str());
+}
+
 TEST_F(SectionManagerTest, GetSectionsInOrder) {
     manager->addSection("First", "Content 1");
     manager->addSection("Second", "Content 2");
