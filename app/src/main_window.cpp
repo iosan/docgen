@@ -1,20 +1,23 @@
 #include "main_window.h"
+#include "markdown_html.h"
+#include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <fstream>
-#include <sstream>
+#include <stdexcept>
 
 MainWindow::MainWindow(GtkApplication* app)
-    : window_(nullptr), main_vbox_(nullptr), section_manager_(nullptr),
+    : window_(nullptr), main_vbox_(nullptr),
       document_title_entry_(nullptr), preview_web_view_(nullptr),
       has_unsaved_changes_(false), current_set_file_("") {
     
     window_ = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window_), "Doc Generator");
-    gtk_window_set_default_size(GTK_WINDOW(window_), 800, 600);
+    gtk_window_set_default_size(GTK_WINDOW(window_), 1200, 750);
     
     // Set minimum window size
     GdkGeometry hints;
-    hints.min_width = 600;
+    hints.min_width = 800;
     hints.min_height = 400;
     gtk_window_set_geometry_hints(GTK_WINDOW(window_), NULL, &hints, GDK_HINT_MIN_SIZE);
 
@@ -23,6 +26,12 @@ MainWindow::MainWindow(GtkApplication* app)
 
     createMenuBar();
     createUI();
+    resetHistory();
+
+    // Offer to save before the window is closed
+    g_signal_connect(window_, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer data) -> gboolean {
+        return !static_cast<MainWindow*>(data)->promptSaveIfNeeded();
+    }), this);
 }
 
 MainWindow::~MainWindow() {
@@ -30,7 +39,7 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::updateTitle() {
-    std::string title = "Doc Generator";
+    std::string title = has_unsaved_changes_ ? "*Doc Generator" : "Doc Generator";
     if (!current_set_file_.empty()) {
         // Extract just the filename from the path
         size_t last_slash = current_set_file_.find_last_of("/\\");
@@ -46,66 +55,66 @@ void MainWindow::createMenuBar() {
     GtkWidget* menu_bar = gtk_menu_bar_new();
     gtk_box_pack_start(GTK_BOX(main_vbox_), menu_bar, FALSE, FALSE, 0);
 
+    GtkAccelGroup* shortcuts = gtk_accel_group_new();
+    gtk_window_add_accel_group(GTK_WINDOW(window_), shortcuts);
+    g_object_unref(shortcuts);
+    
+    const GdkModifierType ctrl = GDK_CONTROL_MASK;
+    const GdkModifierType ctrl_shift = (GdkModifierType)(GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+
+    auto add_menu = [menu_bar](const char* label) {
+        GtkWidget* menu = gtk_menu_new();
+        GtkWidget* item = gtk_menu_item_new_with_label(label);
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), menu);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu_bar), item);
+        return menu;
+    };
+    auto add_item = [this, shortcuts](GtkWidget* menu, const char* label,
+                                      void (*callback)(GtkMenuItem*, gpointer),
+                                      guint key = 0, GdkModifierType modifiers = (GdkModifierType)0) {
+        GtkWidget* item = gtk_menu_item_new_with_label(label);
+        g_signal_connect(item, "activate", G_CALLBACK(callback), this);
+        if (key) gtk_widget_add_accelerator(item, "activate", shortcuts, key, modifiers, GTK_ACCEL_VISIBLE);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+        return item;
+    };
+    auto add_separator = [](GtkWidget* menu) {
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    };
+
     // File menu
-    GtkWidget* file_menu = gtk_menu_new();
-    GtkWidget* file_item = gtk_menu_item_new_with_label("File");
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(file_item), file_menu);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu_bar), file_item);
-
-    GtkWidget* save_set_item = gtk_menu_item_new_with_label("Save Set...");
-    g_signal_connect(save_set_item, "activate", G_CALLBACK(onSaveSet), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), save_set_item);
-
-    GtkWidget* open_set_item = gtk_menu_item_new_with_label("Open Set...");
-    g_signal_connect(open_set_item, "activate", G_CALLBACK(onOpenSet), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), open_set_item);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), gtk_separator_menu_item_new());
-
-    GtkWidget* quit_item = gtk_menu_item_new_with_label("Quit");
-    g_signal_connect(quit_item, "activate", G_CALLBACK(onQuit), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), quit_item);
+    GtkWidget* file_menu = add_menu("File");
+    add_item(file_menu, "Open Set...", onOpenSet, GDK_KEY_o, ctrl);
+    add_item(file_menu, "Save", onSave, GDK_KEY_s, ctrl);
+    add_item(file_menu, "Save As...", onSaveAs, GDK_KEY_s, ctrl_shift);
+    add_separator(file_menu);
+    add_item(file_menu, "Export Markdown...", onExportMarkdown, GDK_KEY_e, ctrl);
+    add_item(file_menu, "Export AsciiDoc...", onExportAsciiDoc);
+    add_separator(file_menu);
+    add_item(file_menu, "Quit", onQuit, GDK_KEY_q, ctrl);
 
     // Edit menu
-    GtkWidget* edit_menu = gtk_menu_new();
-    GtkWidget* edit_item = gtk_menu_item_new_with_label("Edit");
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(edit_item), edit_menu);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu_bar), edit_item);
-
-    GtkWidget* add_item = gtk_menu_item_new_with_label("Add Text Section");
-    g_signal_connect(add_item, "activate", G_CALLBACK(onAddSection), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), add_item);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), gtk_separator_menu_item_new());
-
-    GtkWidget* create_doc_item = gtk_menu_item_new_with_label("Create AsciiDoc...");
-    g_signal_connect(create_doc_item, "activate", G_CALLBACK(onCreateDoc), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), create_doc_item);
-
-    GtkWidget* create_md_item = gtk_menu_item_new_with_label("Create Markdown...");
-    g_signal_connect(create_md_item, "activate", G_CALLBACK(onCreateMarkdown), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), create_md_item);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), gtk_separator_menu_item_new());
-
-    GtkWidget* clear_item = gtk_menu_item_new_with_label("Clear All");
-    g_signal_connect(clear_item, "activate", G_CALLBACK(onClearAll), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), clear_item);
+    GtkWidget* edit_menu = add_menu("Edit");
+    undo_item_ = add_item(edit_menu, "Undo", [](GtkMenuItem*, gpointer data) {
+        static_cast<MainWindow*>(data)->undo();
+    }, GDK_KEY_z, ctrl);
+    redo_item_ = add_item(edit_menu, "Redo", [](GtkMenuItem*, gpointer data) {
+        static_cast<MainWindow*>(data)->redo();
+    }, GDK_KEY_z, ctrl_shift);
+    add_separator(edit_menu);
+    add_item(edit_menu, "New Section", onNewSection, GDK_KEY_n, ctrl);
+    add_item(edit_menu, "Add Files...", onAddSection);
+    add_separator(edit_menu);
+    add_item(edit_menu, "Clear All", onClearAll);
 
     // About menu
-    GtkWidget* about_menu = gtk_menu_new();
-    GtkWidget* about_menu_item = gtk_menu_item_new_with_label("About");
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(about_menu_item), about_menu);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu_bar), about_menu_item);
-
-    GtkWidget* about_item = gtk_menu_item_new_with_label("About Text Viewer");
-    g_signal_connect(about_item, "activate", G_CALLBACK(onAbout), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(about_menu), about_item);
+    add_item(add_menu("About"), "About DocGen", onAbout);
     
     // Plus icon menu item (add text section)
     GtkWidget* add_icon_item = gtk_menu_item_new();
     GtkWidget* add_icon = gtk_image_new_from_icon_name("list-add", GTK_ICON_SIZE_MENU);
     gtk_container_add(GTK_CONTAINER(add_icon_item), add_icon);
+    gtk_widget_set_tooltip_text(add_icon_item, "Add files");
     g_signal_connect(add_icon_item, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer data) -> gboolean {
         onAddSection(nullptr, data);
         return TRUE;
@@ -116,6 +125,7 @@ void MainWindow::createMenuBar() {
     GtkWidget* clear_icon_item = gtk_menu_item_new();
     GtkWidget* clear_icon = gtk_image_new_from_icon_name("user-trash", GTK_ICON_SIZE_MENU);
     gtk_container_add(GTK_CONTAINER(clear_icon_item), clear_icon);
+    gtk_widget_set_tooltip_text(clear_icon_item, "Clear all");
     g_signal_connect(clear_icon_item, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer data) -> gboolean {
         onClearAll(nullptr, data);
         return TRUE;
@@ -124,286 +134,285 @@ void MainWindow::createMenuBar() {
 }
 
 void MainWindow::createUI() {
-    // Apply CSS for modern styling
     GtkCssProvider* css_provider = gtk_css_provider_new();
-    const gchar* css_data = 
+    const gchar* css_data =
         "window { background-color: #f5f5f5; }"
-        "menuitem { "
-        "  box-shadow: none; "
-        "  -gtk-icon-shadow: none; "
-        "}"
-        "menuitem:hover { "
-        "  box-shadow: none; "
-        "}"
-        ".section-container { "
-        "  background-color: white; "
-        "  border-radius: 8px; "
-        "  box-shadow: 0 2px 4px rgba(0,0,0,0.1); "
-        "  margin: 6px; "
-        "  padding: 8px; "
-        "}"
-        ".order-frame { "
-        "  background-color: #ffffff; "
-        "  border-radius: 6px; "
-        "  border: 1px solid #e0e0e0; "
-        "}"
-        ".order-button { "
-        "  border-radius: 4px; "
-        "  padding: 6px 12px; "
-        "  margin: 4px; "
-        "  min-height: 24px; "
-        "  background: linear-gradient(to bottom, #f8f8f8, #e8e8e8); "
-        "  border: 1px solid #c0c0c0; "
-        "  transition: margin 120ms ease-out, background 100ms ease-out; "
-        "}"
-        ".order-button:hover { "
-        "  background: linear-gradient(to bottom, #e8e8e8, #d8d8d8); "
-        "}"
-        ".drag-placeholder { "
-        "  background: linear-gradient(90deg, "
-        "    transparent, "
-        "    rgba(74, 144, 226, 0.3) 20%, "
-        "    rgba(74, 144, 226, 0.5) 50%, "
-        "    rgba(74, 144, 226, 0.3) 80%, "
-        "    transparent); "
-        "  border: 2px dashed #4a90e2; "
-        "  border-radius: 4px; "
-        "  margin: 4px; "
-        "  padding: 6px 60px; "
-        "}"
-        ".header-entry { "
-        "  border-radius: 4px; "
-        "  padding: 8px; "
-        "  margin-bottom: 8px; "
-        "}"
-        "entry { "
-        "  font-size: 0.85em; "
-        "  padding: 4px 6px; "
-        "  min-height: 24px; "
-        "}"
-        "frame > label { "
-        "  font-size: 0.85em; "
-        "}"
-        "frame entry { "
-        "  font-size: 0.85em; "
-        "}"
-        "radiobutton { "
-        "  font-size: 0.8em; "
-        "  padding: 2px; "
-        "  min-height: 18px; "
-        "}"
-        "radiobutton label { "
-        "  font-size: 0.8em; "
-        "}"
-        "textview { "
-        "  border-radius: 4px; "
-        "  padding: 4px; "
-        "  font-family: monospace; "
-        "  font-size: 0.85em; "
-        "}"
-        "#preview-frame textview { "
-        "  font-size: 0.3em; "
-        "}";
-    
+        ".panel { background-color: white; border: 1px solid #e0e0e0; border-radius: 6px; }"
+        ".outline row { border-top: 2px solid transparent; border-bottom: 2px solid transparent; }"
+        ".outline row.drop-above { border-top-color: #4a90e2; }"
+        ".outline row.drop-below { border-bottom-color: #4a90e2; }";
     gtk_css_provider_load_from_data(css_provider, css_data, -1, NULL);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
-                                               GTK_STYLE_PROVIDER(css_provider),
-                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+                                              GTK_STYLE_PROVIDER(css_provider),
+                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css_provider);
     
-    // Order box for draggable section labels with modern styling
-    GtkWidget* order_frame = gtk_frame_new(NULL);
-    gtk_widget_set_name(order_frame, "order-frame");
-    GtkStyleContext* frame_context = gtk_widget_get_style_context(order_frame);
-    gtk_style_context_add_class(frame_context, "order-frame");
-    
-    // Add label with padding
-    GtkWidget* order_label_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    GtkWidget* order_title = gtk_label_new("Section Order");
-    PangoAttrList* title_attrs = pango_attr_list_new();
-    pango_attr_list_insert(title_attrs, pango_attr_weight_new(PANGO_WEIGHT_SEMIBOLD));
-    pango_attr_list_insert(title_attrs, pango_attr_scale_new(0.9));
-    gtk_label_set_attributes(GTK_LABEL(order_title), title_attrs);
-    pango_attr_list_unref(title_attrs);
-    gtk_widget_set_halign(order_title, GTK_ALIGN_START);
-    gtk_widget_set_margin_start(order_title, 12);
-    gtk_widget_set_margin_end(order_title, 12);
-    gtk_widget_set_margin_top(order_title, 8);
-    gtk_widget_set_margin_bottom(order_title, 4);
-    gtk_box_pack_start(GTK_BOX(order_label_box), order_title, FALSE, FALSE, 0);
-    
-    GtkWidget* order_scrolled = gtk_scrolled_window_new(NULL, NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(order_scrolled),
-                                   GTK_POLICY_AUTOMATIC,
-                                   GTK_POLICY_NEVER);
-    gtk_widget_set_size_request(order_scrolled, -1, 56);
-    gtk_widget_set_name(order_scrolled, "order-scrolled");
-    
-    // Add watermark background to order scrolled window using embedded GResource
-    GtkCssProvider* watermark_provider = gtk_css_provider_new();
-    
-    // Use resource:// URI to reference embedded image
-    const gchar* css_with_watermark = 
-        "#order-scrolled { "
-        "  background-image: url('resource:///org/docgen/watermark_order.png'); "
-        "  background-repeat: repeat-x; "
-        "  background-position: left center; "
-        "  background-size: auto; "
-        "  background-color: rgba(255, 255, 255, 0.9); "
-        "}"
-        "#order-scrolled * { "
-        "  background-color: transparent; "
-        "}"
-        "#order-scrolled viewport { "
-        "  background: linear-gradient(rgba(128, 128, 128, 0.15), rgba(128, 128, 128, 0.15)); "
-        "}";
-    
-    gtk_css_provider_load_from_data(watermark_provider,
-        css_with_watermark,
-        -1, NULL);
-    GtkStyleContext* order_scrolled_context = gtk_widget_get_style_context(order_scrolled);
-    gtk_style_context_add_provider(order_scrolled_context, 
-                                    GTK_STYLE_PROVIDER(watermark_provider),
-                                    GTK_STYLE_PROVIDER_PRIORITY_USER);
-    g_object_unref(watermark_provider);
-    
-    GtkWidget* order_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_margin_start(order_box, 12);
-    gtk_widget_set_margin_end(order_box, 12);
-    gtk_widget_set_margin_top(order_box, 8);
-    gtk_widget_set_margin_bottom(order_box, 8);
-    gtk_container_add(GTK_CONTAINER(order_scrolled), order_box);
-    gtk_box_pack_start(GTK_BOX(order_label_box), order_scrolled, TRUE, TRUE, 0);
-    
-    // Document title input box at bottom
-    GtkWidget* title_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_widget_set_margin_start(title_box, 12);
-    gtk_widget_set_margin_end(title_box, 12);
-    gtk_widget_set_margin_top(title_box, 8);
-    gtk_widget_set_margin_bottom(title_box, 8);
-    
-    GtkWidget* title_label = gtk_label_new("Main Document Title:");
-    gtk_widget_set_halign(title_label, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(title_box), title_label, FALSE, FALSE, 0);
+    // Left: document title and outline
+    GtkWidget* left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_set_margin_start(left, 12);
+    gtk_widget_set_margin_end(left, 6);
+    gtk_widget_set_margin_top(left, 12);
+    gtk_widget_set_size_request(left, 220, -1);
     
     document_title_entry_ = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(document_title_entry_), "Enter main document title...");
-    gtk_widget_set_hexpand(document_title_entry_, TRUE);
-    gtk_box_pack_start(GTK_BOX(title_box), document_title_entry_, TRUE, TRUE, 0);
-    
-    gtk_box_pack_end(GTK_BOX(order_label_box), title_box, FALSE, FALSE, 0);
-    gtk_container_add(GTK_CONTAINER(order_frame), order_label_box);
-    gtk_widget_set_margin_start(order_frame, 12);
-    gtk_widget_set_margin_end(order_frame, 6);
-    gtk_widget_set_margin_top(order_frame, 12);
-    gtk_widget_set_margin_bottom(order_frame, 8);
-    
-    // Create horizontal box to hold order frame and preview frame side by side
-    GtkWidget* order_preview_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_box_pack_start(GTK_BOX(order_preview_hbox), order_frame, TRUE, TRUE, 0);
-    
-    // Preview frame - square aspect ratio
-    GtkWidget* preview_frame = gtk_frame_new(NULL);
-    gtk_widget_set_name(preview_frame, "preview-frame");
-    GtkStyleContext* preview_frame_context = gtk_widget_get_style_context(preview_frame);
-    gtk_style_context_add_class(preview_frame_context, "order-frame");
-    
-    GtkWidget* preview_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    GtkWidget* preview_title = gtk_label_new("Preview");
-    PangoAttrList* preview_title_attrs = pango_attr_list_new();
-    pango_attr_list_insert(preview_title_attrs, pango_attr_weight_new(PANGO_WEIGHT_SEMIBOLD));
-    pango_attr_list_insert(preview_title_attrs, pango_attr_scale_new(0.9));
-    gtk_label_set_attributes(GTK_LABEL(preview_title), preview_title_attrs);
-    pango_attr_list_unref(preview_title_attrs);
-    gtk_widget_set_halign(preview_title, GTK_ALIGN_START);
-    gtk_widget_set_margin_start(preview_title, 12);
-    gtk_widget_set_margin_end(preview_title, 12);
-    gtk_widget_set_margin_top(preview_title, 8);
-    gtk_widget_set_margin_bottom(preview_title, 4);
-    gtk_box_pack_start(GTK_BOX(preview_vbox), preview_title, FALSE, FALSE, 0);
-    
-    // Preview scrolled window - calculate square size based on available height
-    GtkWidget* preview_scrolled = gtk_scrolled_window_new(NULL, NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(preview_scrolled),
-                                   GTK_POLICY_AUTOMATIC,
-                                   GTK_POLICY_AUTOMATIC);
-    // Set width equal to height (approx 140px for the content area + margins/title)
-    gtk_widget_set_size_request(preview_scrolled, 140, 140);
-    gtk_widget_set_margin_start(preview_scrolled, 12);
-    gtk_widget_set_margin_end(preview_scrolled, 12);
-    gtk_widget_set_margin_bottom(preview_scrolled, 8);
-    
-    // Preview web view for HTML rendering
-    preview_web_view_ = WEBKIT_WEB_VIEW(webkit_web_view_new());
-    webkit_web_view_set_editable(preview_web_view_, FALSE);
-    gtk_container_add(GTK_CONTAINER(preview_scrolled), GTK_WIDGET(preview_web_view_));
-    
-    gtk_box_pack_start(GTK_BOX(preview_vbox), preview_scrolled, TRUE, TRUE, 0);
-    gtk_container_add(GTK_CONTAINER(preview_frame), preview_vbox);
-    gtk_widget_set_margin_start(preview_frame, 6);
-    gtk_widget_set_margin_end(preview_frame, 12);
-    gtk_widget_set_margin_top(preview_frame, 12);
-    gtk_widget_set_margin_bottom(preview_frame, 8);
-    gtk_widget_set_size_request(preview_frame, 300, -1);
-    
-    gtk_box_pack_start(GTK_BOX(order_preview_hbox), preview_frame, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(main_vbox_), order_preview_hbox, FALSE, FALSE, 0);
-    
-    // Connect signal to update preview when document title changes
-    g_signal_connect(document_title_entry_, "changed", G_CALLBACK(+[](GtkEntry*, gpointer data) {
+    gtk_widget_set_name(document_title_entry_, "document-title");
+    g_object_set(document_title_entry_, "truncate-multiline", TRUE, NULL);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(document_title_entry_), "Document title");
+    gtk_widget_set_tooltip_text(document_title_entry_, "Document title");
+    gtk_box_pack_start(GTK_BOX(left), document_title_entry_, FALSE, FALSE, 0);
+    g_signal_connect(document_title_entry_, "changed", G_CALLBACK(+[](GtkEntry* entry, gpointer data) {
         MainWindow* window = static_cast<MainWindow*>(data);
-        window->updatePreview();
+        if (window->updating_) return;
+        window->document_.title = gtk_entry_get_text(entry);
+        window->markChanged();
     }), this);
+    
+    sections_stack_ = gtk_stack_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(sections_stack_), "panel");
+    gtk_stack_add_named(GTK_STACK(sections_stack_), createHint(), "hint");
+    gtk_stack_add_named(GTK_STACK(sections_stack_), outline_.getWidget(), "sections");
+    gtk_widget_show_all(sections_stack_);
+    gtk_box_pack_start(GTK_BOX(left), sections_stack_, TRUE, TRUE, 0);
+    
+    // Right: preview. The divider is draggable.
+    GtkWidget* paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_paned_pack1(GTK_PANED(paned), left, FALSE, FALSE);
+    gtk_paned_pack2(GTK_PANED(paned), createPages(), TRUE, FALSE);
+    gtk_paned_set_position(GTK_PANED(paned), 380);
+    gtk_box_pack_start(GTK_BOX(main_vbox_), paned, TRUE, TRUE, 0);
+    
+    gtk_box_pack_start(GTK_BOX(main_vbox_), createSectionBar(), FALSE, FALSE, 0);
+    
+    outline_.on_select = [this](int index) {
+        selectSection(index);
+        scrollPreviewTo(index);
+    };
+    outline_.on_activate = [this](int) { editText(); };
+    outline_.on_move = [this](size_t index, size_t before) { moveSection(index, before); };
+    outline_.on_step = [this](int index, bool up) { moveSection(index, document_.stepTarget(index, up)); };
+    outline_.on_remove = [this](int index) { removeSection(index); };
+    outline_.on_files_dropped = [this](std::vector<std::string> filepaths) { openFiles(filepaths); };
+    
+    // Files can be dropped anywhere in the window
+    GtkTargetEntry files = { (gchar*)"text/uri-list", 0, 0 };
+    gtk_drag_dest_set(window_, GTK_DEST_DEFAULT_ALL, &files, 1, GDK_ACTION_COPY);
+    g_signal_connect(window_, "drag-data-received", G_CALLBACK(+[](GtkWidget*, GdkDragContext*, gint, gint,
+                     GtkSelectionData* selection_data, guint, guint, gpointer data) {
+        reportDroppedFiles(selection_data, static_cast<MainWindow*>(data)->outline_.on_files_dropped);
+    }), this);
+}
 
-    // Frame for text sections
-    GtkWidget* text_sections_frame = gtk_frame_new(NULL);
-    GtkStyleContext* sections_frame_context = gtk_widget_get_style_context(text_sections_frame);
-    gtk_style_context_add_class(sections_frame_context, "order-frame");
+// Shown in place of the outline while there are no sections
+GtkWidget* MainWindow::createHint() {
+    GtkWidget* hint = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_valign(hint, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(hint, GTK_ALIGN_CENTER);
     
-    // Vertical box to hold title label and scrolled window
-    GtkWidget* sections_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget* label = gtk_label_new("Drop text files here to start your document, or");
+    gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_justify(GTK_LABEL(label), GTK_JUSTIFY_CENTER);
+    gtk_box_pack_start(GTK_BOX(hint), label, FALSE, FALSE, 0);
     
-    // Text Sections title label
-    GtkWidget* sections_title = gtk_label_new("Text Sections");
-    PangoAttrList* sections_title_attrs = pango_attr_list_new();
-    pango_attr_list_insert(sections_title_attrs, pango_attr_weight_new(PANGO_WEIGHT_SEMIBOLD));
-    pango_attr_list_insert(sections_title_attrs, pango_attr_scale_new(0.9));
-    gtk_label_set_attributes(GTK_LABEL(sections_title), sections_title_attrs);
-    pango_attr_list_unref(sections_title_attrs);
-    gtk_widget_set_halign(sections_title, GTK_ALIGN_START);
-    gtk_widget_set_margin_start(sections_title, 12);
-    gtk_widget_set_margin_end(sections_title, 12);
-    gtk_widget_set_margin_top(sections_title, 8);
-    gtk_widget_set_margin_bottom(sections_title, 4);
-    gtk_box_pack_start(GTK_BOX(sections_vbox), sections_title, FALSE, FALSE, 0);
+    GtkWidget* button = gtk_button_new_with_label("Add Files...");
+    gtk_widget_set_halign(button, GTK_ALIGN_CENTER);
+    g_signal_connect_swapped(button, "clicked", G_CALLBACK(+[](gpointer data) {
+        onAddSection(nullptr, data);
+    }), this);
+    gtk_box_pack_start(GTK_BOX(hint), button, FALSE, FALSE, 0);
+    // Otherwise the title field gets the focus, which hides its placeholder
+    g_signal_connect(button, "map", G_CALLBACK(gtk_widget_grab_focus), NULL);
+    return hint;
+}
 
-    // Main scrolled window to contain all text views
-    GtkWidget* main_scrolled = gtk_scrolled_window_new(NULL, NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(main_scrolled),
-                                   GTK_POLICY_AUTOMATIC,
-                                   GTK_POLICY_AUTOMATIC);
-    gtk_widget_set_margin_start(main_scrolled, 12);
-    gtk_widget_set_margin_end(main_scrolled, 12);
-    gtk_widget_set_margin_bottom(main_scrolled, 8);
-    gtk_box_pack_start(GTK_BOX(sections_vbox), main_scrolled, TRUE, TRUE, 0);
+GtkWidget* MainWindow::createSectionBar() {
+    section_bar_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_margin_start(section_bar_, 12);
+    gtk_widget_set_margin_end(section_bar_, 12);
+    gtk_widget_set_margin_top(section_bar_, 10);
+    gtk_widget_set_margin_bottom(section_bar_, 12);
     
-    // Container for all text views
-    GtkWidget* text_container = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_container_add(GTK_CONTAINER(main_scrolled), text_container);
+    auto add = [this](const char* label, GtkWidget* widget, const char* name, gboolean expand) {
+        gtk_widget_set_name(widget, name);
+        GtkWidget* caption = gtk_label_new(label);
+        gtk_label_set_mnemonic_widget(GTK_LABEL(caption), widget);
+        gtk_box_pack_start(GTK_BOX(section_bar_), caption, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(section_bar_), widget, expand, expand, 0);
+    };
     
-    gtk_container_add(GTK_CONTAINER(text_sections_frame), sections_vbox);
-    gtk_widget_set_margin_start(text_sections_frame, 12);
-    gtk_widget_set_margin_end(text_sections_frame, 12);
-    gtk_widget_set_margin_bottom(text_sections_frame, 12);
-    gtk_box_pack_start(GTK_BOX(main_vbox_), text_sections_frame, TRUE, TRUE, 0);
+    headline_entry_ = gtk_entry_new();
+    g_object_set(headline_entry_, "truncate-multiline", TRUE, NULL);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(headline_entry_), "No headline");
+    add("Headline", headline_entry_, "headline", TRUE);
+    g_signal_connect(headline_entry_, "changed", G_CALLBACK(+[](GtkEntry* entry, gpointer data) {
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (window->updating_ || window->selected_ < 0) return;
+        window->document_.sections[window->selected_].headline = gtk_entry_get_text(entry);
+        window->markChanged();
+    }), this);
+    
+    level_combo_ = gtk_combo_box_text_new();
+    for (const char* level : {"I", "II", "III"}) {
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(level_combo_), level);
+    }
+    add("Level", level_combo_, "level", FALSE);
+    g_signal_connect(level_combo_, "changed", G_CALLBACK(+[](GtkComboBox* combo, gpointer data) {
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (window->updating_ || window->selected_ < 0) return;
+        window->document_.sections[window->selected_].level = gtk_combo_box_get_active(combo) + 1;
+        window->markChanged();
+    }), this);
+    
+    type_combo_ = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(type_combo_), "text", "Text");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(type_combo_), "quote", "Quote");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(type_combo_), "box", "Box");
+    add("Type", type_combo_, "type", FALSE);
+    g_signal_connect(type_combo_, "changed", G_CALLBACK(+[](GtkComboBox* combo, gpointer data) {
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (window->updating_ || window->selected_ < 0) return;
+        window->document_.sections[window->selected_].type = gtk_combo_box_get_active_id(combo);
+        window->markChanged();
+    }), this);
+    
+    GtkWidget* remove = gtk_button_new_with_label("Remove");
+    gtk_widget_set_name(remove, "remove");
+    gtk_widget_set_tooltip_text(remove, "Remove this section from the document");
+    gtk_box_pack_start(GTK_BOX(section_bar_), remove, FALSE, FALSE, 0);
+    g_signal_connect_swapped(remove, "clicked", G_CALLBACK(+[](gpointer data) {
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (window->selected_ >= 0) window->removeSection(window->selected_);
+    }), this);
+    
+    return section_bar_;
+}
 
-    // Create section manager
-    section_manager_ = std::make_unique<SectionManager>(text_container, order_box);
+static std::string bufferText(GtkTextBuffer* buffer) {
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    gchar* text = gtk_text_buffer_get_text(buffer, &start, &end, TRUE);
+    std::string result = text;
+    g_free(text);
+    return result;
+}
+
+// Replaces only the part that differs, which keeps the cursor close to the change
+static void setBufferText(GtkTextBuffer* buffer, const std::string& text) {
+    const std::string old = bufferText(buffer);
+    if (text == old) return;
     
-    // Set callback to update preview when content changes
-    section_manager_->setOnContentChangedCallback([this]() {
-        updatePreview();
-    });
+    const size_t shorter = std::min(old.size(), text.size());
+    size_t same_start = 0;
+    while (same_start < shorter && old[same_start] == text[same_start]) ++same_start;
+    size_t same_end = 0;
+    while (same_end < shorter - same_start &&
+           old[old.size() - 1 - same_end] == text[text.size() - 1 - same_end]) ++same_end;
+    
+    // Do not split characters that take several bytes
+    auto inside_character = [](const std::string& s, size_t i) {
+        return i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80;
+    };
+    while (same_start > 0 && (inside_character(old, same_start) || inside_character(text, same_start))) --same_start;
+    while (same_end > 0 && inside_character(old, old.size() - same_end)) --same_end;
+    
+    const glong from = g_utf8_strlen(old.c_str(), static_cast<gssize>(same_start));
+    const glong to = g_utf8_strlen(old.c_str(), static_cast<gssize>(old.size() - same_end));
+    GtkTextIter start, end;
+    gtk_text_buffer_get_iter_at_offset(buffer, &start, static_cast<gint>(from));
+    gtk_text_buffer_get_iter_at_offset(buffer, &end, static_cast<gint>(to));
+    gtk_text_buffer_delete(buffer, &start, &end);
+    gtk_text_buffer_insert(buffer, &start, text.c_str() + same_start,
+                           static_cast<gint>(text.size() - same_end - same_start));
+    gtk_text_buffer_place_cursor(buffer, &start);
+}
+
+// The preview and the text editor share the same space
+GtkWidget* MainWindow::createPages() {
+    GtkWidget* frame = gtk_frame_new(NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(frame), "panel");
+    gtk_widget_set_margin_start(frame, 6);
+    gtk_widget_set_margin_end(frame, 12);
+    gtk_widget_set_margin_top(frame, 12);
+    gtk_widget_set_size_request(frame, 250, -1);
+    
+    GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_container_add(GTK_CONTAINER(frame), vbox);
+    
+    pages_ = gtk_stack_new();
+    gtk_stack_add_titled(GTK_STACK(pages_), createPreview(), "preview", "Preview");
+    gtk_stack_add_titled(GTK_STACK(pages_), createEditor(), "text", "Edit Text");
+    gtk_widget_show_all(pages_);
+    g_signal_connect(pages_, "notify::visible-child", G_CALLBACK(+[](GObject* stack, GParamSpec*, gpointer data) {
+        // After editing, show the edited section
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "preview") == 0) {
+            window->scrollPreviewTo(window->selected_);
+        }
+    }), this);
+    
+    GtkWidget* switcher = gtk_stack_switcher_new();
+    gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(pages_));
+    gtk_widget_set_halign(switcher, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(switcher, 8);
+    gtk_widget_set_margin_bottom(switcher, 8);
+    gtk_box_pack_start(GTK_BOX(vbox), switcher, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vbox), pages_, TRUE, TRUE, 0);
+    return frame;
+}
+
+GtkWidget* MainWindow::createEditor() {
+    text_view_ = gtk_text_view_new();
+    gtk_widget_set_name(text_view_, "text");
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(text_view_), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text_view_), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(text_view_), 16);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(text_view_), 16);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(text_view_), 8);
+    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(text_view_), 8);
+    gtk_drag_dest_unset(text_view_);  // Let the window handle dropped files
+    
+    g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view_)), "changed",
+                     G_CALLBACK(+[](GtkTextBuffer* buffer, gpointer data) {
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (window->updating_ || window->selected_ < 0) return;
+        window->document_.sections[window->selected_].content = bufferText(buffer);
+        window->markChanged();
+    }), this);
+    
+    GtkWidget* scrolled = gtk_scrolled_window_new(NULL, NULL);
+    gtk_container_add(GTK_CONTAINER(scrolled), text_view_);
+    return scrolled;
+}
+
+GtkWidget* MainWindow::createPreview() {
+    preview_web_view_ = WEBKIT_WEB_VIEW(webkit_web_view_new());
+    // Never run scripts from imported text; sendPreviewBody() still can
+    webkit_settings_set_enable_javascript_markup(webkit_web_view_get_settings(preview_web_view_), FALSE);
+    gtk_drag_dest_unset(GTK_WIDGET(preview_web_view_));  // Let the window handle dropped files
+    
+    g_signal_connect(preview_web_view_, "load-changed",
+                     G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, gpointer data) {
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (event == WEBKIT_LOAD_FINISHED && !window->preview_loaded_) {
+            window->preview_loaded_ = true;
+            window->sendPreviewBody();  // It may have changed while loading
+        }
+    }), this);
+    
+    // Stay on the preview page when a link is clicked
+    g_signal_connect(preview_web_view_, "decide-policy",
+                     G_CALLBACK(+[](WebKitWebView*, WebKitPolicyDecision* decision,
+                                    WebKitPolicyDecisionType type, gpointer data) -> gboolean {
+        if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE || !static_cast<MainWindow*>(data)->preview_loaded_) {
+            return FALSE;
+        }
+        webkit_policy_decision_ignore(decision);
+        return TRUE;
+    }), this);
+    
+    // Loaded once; a file:// address lets it show local images
+    webkit_web_view_load_html(preview_web_view_, previewPage().c_str(), "file:///");
+    
+    return GTK_WIDGET(preview_web_view_);
 }
 
 void MainWindow::show() {
@@ -411,340 +420,119 @@ void MainWindow::show() {
 }
 
 std::string MainWindow::getDocumentTitle() const {
-    const char* text = gtk_entry_get_text(GTK_ENTRY(document_title_entry_));
-    std::string title = text ? std::string(text) : "";
-    return title.empty() ? "Default title" : title;
+    return document_.title.empty() ? "Default title" : document_.title;
 }
 
 // Static callback implementations
+void MainWindow::onNewSection(GtkMenuItem* item, gpointer user_data) {
+    (void)item;
+    static_cast<MainWindow*>(user_data)->newSection();
+}
+
 void MainWindow::onAddSection(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
     
-    GtkWidget* dialog = gtk_file_chooser_dialog_new("Add Text File",
+    GtkWidget* dialog = gtk_file_chooser_dialog_new("Add Files",
                                                      window->getWindow(),
                                                      GTK_FILE_CHOOSER_ACTION_OPEN,
                                                      "_Cancel", GTK_RESPONSE_CANCEL,
                                                      "_Add", GTK_RESPONSE_ACCEPT,
                                                      NULL);
+    gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(dialog), TRUE);
+    std::vector<std::string> filepaths;
 
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
-        char* filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        char* basename = g_path_get_basename(filename);
-
-        try {
-            std::string content = window->text_viewer_.loadFile(filename);
-            std::string header = basename;
-            window->section_manager_->addSection(header, content);
-            window->has_unsaved_changes_ = true;
-            window->updatePreview();
-        } catch (const std::exception& e) {
-            std::cerr << "Error: " << e.what() << std::endl;
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_CLOSE,
-                                                             "Error loading file: %s",
-                                                             e.what());
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
+        GSList* filenames = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(dialog));
+        for (GSList* l = filenames; l != NULL; l = l->next) {
+            filepaths.push_back(static_cast<char*>(l->data));
         }
-
-        g_free(basename);
-        g_free(filename);
+        g_slist_free_full(filenames, g_free);
     }
 
     gtk_widget_destroy(dialog);
+    window->openFiles(filepaths);
 }
 
-void MainWindow::onCreateDoc(GtkMenuItem* item, gpointer user_data) {
+void MainWindow::onExportAsciiDoc(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
-    
-    // First, ensure the set is saved
-    if (window->current_set_file_.empty() || window->has_unsaved_changes_) {
-        // Prompt to save the set first
-        GtkWidget* dialog = gtk_file_chooser_dialog_new("Save Section Set",
-                                                         window->getWindow(),
-                                                         GTK_FILE_CHOOSER_ACTION_SAVE,
-                                                         "_Cancel", GTK_RESPONSE_CANCEL,
-                                                         "_Save", GTK_RESPONSE_ACCEPT,
-                                                         NULL);
-        
-        if (!window->current_set_file_.empty()) {
-            gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dialog), window->current_set_file_.c_str());
-        }
-        
-        gint response = gtk_dialog_run(GTK_DIALOG(dialog));
-        gchar* filename = NULL;
-        
-        if (response == GTK_RESPONSE_ACCEPT) {
-            filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        }
-        
-        // Destroy dialog immediately after getting response
-        gtk_widget_destroy(dialog);
-        
-        if (response == GTK_RESPONSE_ACCEPT && filename) {
-            if (window->section_manager_->saveToFile(filename)) {
-                window->current_set_file_ = filename;
-                window->has_unsaved_changes_ = false;
-                window->updateTitle();
-            } else {
-                g_free(filename);
-                
-                GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                                 GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                                 GTK_MESSAGE_ERROR,
-                                                                 GTK_BUTTONS_OK,
-                                                                 "Failed to save section set.");
-                gtk_dialog_run(GTK_DIALOG(error_dialog));
-                gtk_widget_destroy(error_dialog);
-                return;
-            }
-            
-            g_free(filename);
-        } else {
-            return; // User cancelled
-        }
-    }
-    
-    // Now create the AsciiDoc file
-    GtkWidget* doc_dialog = gtk_file_chooser_dialog_new("Create AsciiDoc",
-                                                         window->getWindow(),
-                                                         GTK_FILE_CHOOSER_ACTION_SAVE,
-                                                         "_Cancel", GTK_RESPONSE_CANCEL,
-                                                         "_Save", GTK_RESPONSE_ACCEPT,
-                                                         NULL);
-    
-    // Add file filter for .adoc files
-    GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "AsciiDoc files (*.adoc)");
-    gtk_file_filter_add_pattern(filter, "*.adoc");
-    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(doc_dialog), filter);
-    
-    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(doc_dialog), TRUE);
-    
-    // Set default filename based on set filename, replacing .docgenset with .adoc
-    if (!window->current_set_file_.empty()) {
-        // Extract directory and filename
-        size_t last_slash = window->current_set_file_.find_last_of("/\\");
-        std::string directory;
-        std::string filename;
-        
-        if (last_slash != std::string::npos) {
-            directory = window->current_set_file_.substr(0, last_slash);
-            filename = window->current_set_file_.substr(last_slash + 1);
-        } else {
-            filename = window->current_set_file_;
-        }
-        
-        // Replace .docgenset extension with .adoc, or add .adoc if not present
-        if (filename.length() >= 10 && 
-            filename.substr(filename.length() - 10) == ".docgenset") {
-            filename = filename.substr(0, filename.length() - 10) + ".adoc";
-        } else if (filename.length() < 5 || 
-                   filename.substr(filename.length() - 5) != ".adoc") {
-            // Only append .adoc if it doesn't already have it
-            filename += ".adoc";
-        }
-        
-        // Set directory if we have one
-        if (!directory.empty()) {
-            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(doc_dialog), directory.c_str());
-        }
-        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(doc_dialog), filename.c_str());
-    } else {
-        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(doc_dialog), "document.adoc");
-    }
-    
-    gint doc_response = gtk_dialog_run(GTK_DIALOG(doc_dialog));
-    gchar* doc_filename = NULL;
-    
-    if (doc_response == GTK_RESPONSE_ACCEPT) {
-        doc_filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(doc_dialog));
-    }
-    
-    // Destroy dialog immediately after getting response
-    gtk_widget_destroy(doc_dialog);
-    
-    if (doc_response == GTK_RESPONSE_ACCEPT && doc_filename) {
-        // Get document title from input box
-        std::string doc_title = window->getDocumentTitle();
-        
-        // Generate AsciiDoc content
-        std::string asciidoc_content = window->section_manager_->generateAsciiDoc(doc_title);
-        
-        // Write to file
-        std::ofstream doc_file(doc_filename);
-        if (doc_file.is_open()) {
-            doc_file << asciidoc_content;
-            doc_file.close();
-        } else {
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_OK,
-                                                             "Failed to create AsciiDoc file.");
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
-        }
-        
-        g_free(doc_filename);
-    }
+    window->exportDocument("AsciiDoc", ".adoc", window->document_.toAsciiDoc());
 }
 
-void MainWindow::onCreateMarkdown(GtkMenuItem* item, gpointer user_data) {
+void MainWindow::onExportMarkdown(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
-    
-    // First, ensure the set is saved
-    if (window->current_set_file_.empty() || window->has_unsaved_changes_) {
-        // Prompt to save the set first
-        GtkWidget* dialog = gtk_file_chooser_dialog_new("Save Section Set",
-                                                         window->getWindow(),
-                                                         GTK_FILE_CHOOSER_ACTION_SAVE,
-                                                         "_Cancel", GTK_RESPONSE_CANCEL,
-                                                         "_Save", GTK_RESPONSE_ACCEPT,
-                                                         NULL);
-        
-        if (!window->current_set_file_.empty()) {
-            gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dialog), window->current_set_file_.c_str());
-        }
-        
-        gint response = gtk_dialog_run(GTK_DIALOG(dialog));
-        gchar* filename = NULL;
-        
-        if (response == GTK_RESPONSE_ACCEPT) {
-            filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        }
-        
-        // Destroy dialog immediately after getting response
-        gtk_widget_destroy(dialog);
-        
-        if (response == GTK_RESPONSE_ACCEPT && filename) {
-            if (window->section_manager_->saveToFile(filename)) {
-                window->current_set_file_ = filename;
-                window->has_unsaved_changes_ = false;
-                window->updateTitle();
-            } else {
-                g_free(filename);
-                
-                GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                                 GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                                 GTK_MESSAGE_ERROR,
-                                                                 GTK_BUTTONS_OK,
-                                                                 "Failed to save section set.");
-                gtk_dialog_run(GTK_DIALOG(error_dialog));
-                gtk_widget_destroy(error_dialog);
-                return;
-            }
-            
-            g_free(filename);
-        } else {
-            return; // User cancelled
-        }
+    window->exportDocument("Markdown", ".md", window->document_.toMarkdown());
+}
+
+void MainWindow::exportDocument(const char* format, const std::string& extension, const std::string& content) {
+    if (!promptSaveIfNeeded()) {
+        return; // User cancelled
     }
     
-    // Now create the Markdown file
-    GtkWidget* doc_dialog = gtk_file_chooser_dialog_new("Create Markdown",
-                                                         window->getWindow(),
-                                                         GTK_FILE_CHOOSER_ACTION_SAVE,
-                                                         "_Cancel", GTK_RESPONSE_CANCEL,
-                                                         "_Save", GTK_RESPONSE_ACCEPT,
-                                                         NULL);
-    
-    // Add file filter for .md files
+    GtkWidget* dialog = gtk_file_chooser_dialog_new((std::string("Export ") + format).c_str(),
+                                                     getWindow(),
+                                                     GTK_FILE_CHOOSER_ACTION_SAVE,
+                                                     "_Cancel", GTK_RESPONSE_CANCEL,
+                                                     "_Export", GTK_RESPONSE_ACCEPT,
+                                                     NULL);
     GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "Markdown files (*.md)");
-    gtk_file_filter_add_pattern(filter, "*.md");
-    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(doc_dialog), filter);
+    gtk_file_filter_set_name(filter, (std::string(format) + " files (*" + extension + ")").c_str());
+    gtk_file_filter_add_pattern(filter, ("*" + extension).c_str());
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
+    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog), TRUE);
     
-    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(doc_dialog), TRUE);
-    
-    // Set default filename based on set filename, replacing .docgenset with .md
-    if (!window->current_set_file_.empty()) {
-        // Extract directory and filename
-        size_t last_slash = window->current_set_file_.find_last_of("/\\");
-        std::string directory;
-        std::string filename;
-        
-        if (last_slash != std::string::npos) {
-            directory = window->current_set_file_.substr(0, last_slash);
-            filename = window->current_set_file_.substr(last_slash + 1);
-        } else {
-            filename = window->current_set_file_;
-        }
-        
-        // Replace .docgenset extension with .md, or add .md if not present
-        if (filename.length() >= 10 && 
-            filename.substr(filename.length() - 10) == ".docgenset") {
-            filename = filename.substr(0, filename.length() - 10) + ".md";
-        } else if (filename.length() < 3 || 
-                   filename.substr(filename.length() - 3) != ".md") {
-            // Only append .md if it doesn't already have it
-            filename += ".md";
-        }
-        
-        // Set directory if we have one
-        if (!directory.empty()) {
-            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(doc_dialog), directory.c_str());
-        }
-        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(doc_dialog), filename.c_str());
-    } else {
-        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(doc_dialog), "document.md");
+    // Suggest the name and folder of the set
+    std::string name = "document";
+    if (!current_set_file_.empty()) {
+        gchar* folder = g_path_get_dirname(current_set_file_.c_str());
+        gchar* basename = g_path_get_basename(current_set_file_.c_str());
+        gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog), folder);
+        name = basename;
+        if (g_str_has_suffix(basename, ".docgenset")) name.resize(name.size() - strlen(".docgenset"));
+        g_free(basename);
+        g_free(folder);
     }
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), (name + extension).c_str());
     
-    gint doc_response = gtk_dialog_run(GTK_DIALOG(doc_dialog));
-    gchar* doc_filename = NULL;
-    
-    if (doc_response == GTK_RESPONSE_ACCEPT) {
-        doc_filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(doc_dialog));
+    gchar* filename = NULL;
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
     }
+    gtk_widget_destroy(dialog);
     
-    // Destroy dialog immediately after getting response
-    gtk_widget_destroy(doc_dialog);
-    
-    if (doc_response == GTK_RESPONSE_ACCEPT && doc_filename) {
-        // Get document title from input box
-        std::string doc_title = window->getDocumentTitle();
-        
-        // Generate Markdown content
-        std::string markdown_content = window->section_manager_->generateMarkdown(doc_title);
-        
-        // Write to file
-        std::ofstream doc_file(doc_filename);
-        if (doc_file.is_open()) {
-            doc_file << markdown_content;
-            doc_file.close();
-        } else {
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_OK,
-                                                             "Failed to create Markdown file.");
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
+    if (filename) {
+        std::ofstream file(filename);
+        file << content;
+        file.close();
+        if (file.fail()) {
+            showError(std::string("Failed to create file: ") + filename);
         }
-        
-        g_free(doc_filename);
+        g_free(filename);
     }
 }
 
 void MainWindow::onClearAll(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
-    window->section_manager_->clearAll();
-    // Clear the document title field
-    gtk_entry_set_text(GTK_ENTRY(window->document_title_entry_), "");
-    window->has_unsaved_changes_ = false;
+    if (!window->promptSaveIfNeeded()) {
+        return; // User cancelled
+    }
     window->current_set_file_ = "";
-    window->updatePreview();
+    window->saved_state_ = "";
+    window->document_ = Document();
+    window->selected_ = -1;
+    window->markChanged();  // Can be undone
+    window->refresh();
 }
 
 void MainWindow::onQuit(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
+    if (!window->promptSaveIfNeeded()) {
+        return; // User cancelled
+    }
     GtkApplication* app = gtk_window_get_application(window->getWindow());
     g_application_quit(G_APPLICATION(app));
 }
@@ -757,18 +545,29 @@ void MainWindow::onAbout(GtkMenuItem* item, gpointer user_data) {
     gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(about_dialog), "Doc Generator");
     gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(about_dialog), "1.0");
     gtk_about_dialog_set_comments(GTK_ABOUT_DIALOG(about_dialog),
-                                   "A simple text file viewer with drag-and-drop section ordering");
+                                   "Combines text files into one structured document");
     gtk_window_set_transient_for(GTK_WINDOW(about_dialog), window->getWindow());
     gtk_dialog_run(GTK_DIALOG(about_dialog));
     gtk_widget_destroy(about_dialog);
 }
 
-void MainWindow::onSaveSet(GtkMenuItem* item, gpointer user_data) {
+void MainWindow::onSave(GtkMenuItem* item, gpointer user_data) {
     (void)item;
-    MainWindow* window = static_cast<MainWindow*>(user_data);
-    
+    static_cast<MainWindow*>(user_data)->save();
+}
+
+void MainWindow::onSaveAs(GtkMenuItem* item, gpointer user_data) {
+    (void)item;
+    static_cast<MainWindow*>(user_data)->saveAs();
+}
+
+bool MainWindow::save() {
+    return current_set_file_.empty() ? saveAs() : writeSet(current_set_file_);
+}
+
+bool MainWindow::saveAs() {
     GtkWidget* dialog = gtk_file_chooser_dialog_new("Save Section Set",
-                                                     window->getWindow(),
+                                                     getWindow(),
                                                      GTK_FILE_CHOOSER_ACTION_SAVE,
                                                      "_Cancel", GTK_RESPONSE_CANCEL,
                                                      "_Save", GTK_RESPONSE_ACCEPT,
@@ -777,47 +576,33 @@ void MainWindow::onSaveSet(GtkMenuItem* item, gpointer user_data) {
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog), TRUE);
     
     // Set default filename if we have a current file
-    if (!window->current_set_file_.empty()) {
-        gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dialog), window->current_set_file_.c_str());
+    if (!current_set_file_.empty()) {
+        gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dialog), current_set_file_.c_str());
     } else {
         gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), "section_set.docgenset");
     }
     
+    gchar* filename = NULL;
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
-        gchar* filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        
-        // First save sections to get content
-        if (window->section_manager_->saveToFile(filename)) {
-            // Prepend document title to file
-            std::string doc_title = window->getDocumentTitle();
-            if (doc_title != "Default title") {
-                std::ifstream input(filename);
-                std::string content((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-                input.close();
-                
-                std::ofstream output(filename);
-                output << "[DOCUMENT_TITLE:" << doc_title << "]\n";
-                output << content;
-                output.close();
-            }
-            
-            window->current_set_file_ = filename;
-            window->has_unsaved_changes_ = false;
-            window->updateTitle();
-        } else {
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_OK,
-                                                             "Failed to save section set to file.");
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
-        }
-        
-        g_free(filename);
+        filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
     }
-    
     gtk_widget_destroy(dialog);
+    
+    bool saved = filename && writeSet(filename);
+    g_free(filename);
+    return saved;
+}
+
+bool MainWindow::writeSet(const std::string& filepath) {
+    if (!document_.saveToFile(filepath)) {
+        showError("Failed to save section set: " + filepath);
+        return false;
+    }
+    current_set_file_ = filepath;
+    saved_state_ = state_;
+    last_change_time_ = 0;  // Undo can return to the saved state
+    refresh();
+    return true;
 }
 
 void MainWindow::onOpenSet(GtkMenuItem* item, gpointer user_data) {
@@ -838,30 +623,108 @@ void MainWindow::onOpenSet(GtkMenuItem* item, gpointer user_data) {
     
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
         gchar* filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        
-        if (window->section_manager_->loadFromFile(filename)) {
-            window->current_set_file_ = filename;
-            window->has_unsaved_changes_ = false;
-            window->updateTitle();
-            // Load document title from the loaded file
-            std::string doc_title = window->section_manager_->getLoadedDocumentTitle();
-            if (!doc_title.empty()) {
-                gtk_entry_set_text(GTK_ENTRY(window->document_title_entry_), doc_title.c_str());
-            }
-            window->updatePreview();
-        } else {
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_OK,
-                                                             "Failed to load section set from file.");
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
-        }
-        
+        window->loadSet(filename);
         g_free(filename);
     }
     
+    gtk_widget_destroy(dialog);
+}
+
+static bool isSetFile(const std::string& filepath) {
+    return g_str_has_suffix(filepath.c_str(), ".docgenset");
+}
+
+void MainWindow::openFiles(const std::vector<std::string>& filepaths) {
+    std::vector<std::string> text_files;
+    for (const std::string& filepath : filepaths) {
+        if (!isSetFile(filepath)) {
+            text_files.push_back(filepath);
+        } else if (!g_file_test(filepath.c_str(), G_FILE_TEST_IS_REGULAR)) {
+            showError("Not a file, or it does not exist: " + filepath);
+        } else if (promptSaveIfNeeded()) {
+            loadSet(filepath);
+        } else {
+            return; // User cancelled
+        }
+    }
+    if (!text_files.empty()) addTextFiles(text_files);
+}
+
+void MainWindow::loadSet(const std::string& filepath) {
+    if (!document_.loadFromFile(filepath)) {
+        showError("Failed to load section set: " + filepath);
+        return;
+    }
+    current_set_file_ = filepath;
+    selected_ = document_.sections.empty() ? -1 : 0;
+    resetHistory();
+}
+
+void MainWindow::addTextFiles(const std::vector<std::string>& filepaths) {
+    const size_t first_new = document_.sections.size();
+    std::string errors;
+    for (const std::string& filepath : filepaths) {
+        try {
+            addTextFile(filepath);
+        } catch (const std::exception& e) {
+            errors += std::string(errors.empty() ? "" : "\n") + e.what();
+        }
+    }
+    if (document_.sections.size() > first_new) {
+        selected_ = static_cast<int>(first_new);
+        last_change_time_ = 0;
+        markChanged();  // One undo step for all files
+        scrollPreviewTo(selected_);
+    }
+    if (!errors.empty()) showError(errors);
+}
+
+// "my_first-chapter.txt" becomes "My first chapter"
+static std::string headlineFromFilename(const std::string& filename) {
+    size_t dot = filename.find_last_of('.');
+    std::string headline = (dot == std::string::npos || dot == 0) ? filename : filename.substr(0, dot);
+    for (char& c : headline) {
+        if (c == '_' || c == '-') c = ' ';
+    }
+    if (headline.empty() || !g_utf8_validate(headline.c_str(), -1, NULL)) return "";
+    
+    const gchar* rest = g_utf8_next_char(headline.c_str());
+    gchar* first = g_utf8_strup(headline.c_str(), rest - headline.c_str());
+    std::string result = std::string(first) + rest;
+    g_free(first);
+    return result;
+}
+
+void MainWindow::addTextFile(const std::string& filepath) {
+    if (!g_file_test(filepath.c_str(), G_FILE_TEST_IS_REGULAR)) {
+        throw std::runtime_error("Not a file, or it does not exist: " + filepath);
+    }
+    std::string content = text_viewer_.loadFile(filepath);
+    // GTK text views only accept UTF-8 and would show nothing otherwise
+    if (!g_utf8_validate(content.data(), content.size(), NULL)) {
+        throw std::runtime_error("Not a UTF-8 text file: " + filepath);
+    }
+    
+    Section section;
+    gchar* basename = g_path_get_basename(filepath.c_str());
+    section.name = basename;
+    g_free(basename);
+    section.content = content;
+    // Text that starts with its own Markdown heading does not need another one
+    if (content.empty() || content[0] != '#') {
+        section.headline = headlineFromFilename(section.name);
+    }
+    document_.sections.push_back(section);
+}
+
+void MainWindow::showError(const std::string& message) {
+    std::cerr << message << std::endl;
+    GtkWidget* dialog = gtk_message_dialog_new(getWindow(),
+                                               GTK_DIALOG_DESTROY_WITH_PARENT,
+                                               GTK_MESSAGE_ERROR,
+                                               GTK_BUTTONS_CLOSE,
+                                               "%s", message.c_str());
+    gtk_dialog_run(GTK_DIALOG(dialog));
     gtk_widget_destroy(dialog);
 }
 
@@ -874,7 +737,7 @@ bool MainWindow::promptSaveIfNeeded() {
                                                GTK_DIALOG_DESTROY_WITH_PARENT,
                                                GTK_MESSAGE_QUESTION,
                                                GTK_BUTTONS_NONE,
-                                               "Save changes before opening a new set?");
+                                               "Save changes to the current set?");
     
     gtk_dialog_add_buttons(GTK_DIALOG(dialog),
                           "_Don't Save", GTK_RESPONSE_NO,
@@ -886,9 +749,8 @@ bool MainWindow::promptSaveIfNeeded() {
     gtk_widget_destroy(dialog);
     
     if (response == GTK_RESPONSE_YES) {
-        // Save the file
-        onSaveSet(nullptr, this);
-        return true;
+        // Cancelling or failing to save must not discard the changes
+        return save();
     } else if (response == GTK_RESPONSE_NO) {
         // Don't save, continue
         return true;
@@ -898,127 +760,197 @@ bool MainWindow::promptSaveIfNeeded() {
     }
 }
 
-std::string MainWindow::convertAsciiDocToHTML(const std::string& markdown) {
-    std::string html = R"(
-<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<style>
-html, body { margin: 0; padding: 0; overflow-x: hidden; }
-body { font-family: sans-serif; padding: 10px; line-height: 1.6; transform: scale(0.2); transform-origin: top left; width: 460%; max-width: 460%; word-wrap: break-word; overflow-wrap: break-word; box-sizing: border-box; }
-h1 { font-size: 2em; margin-top: 0; }
-h2 { font-size: 1.5em; margin-top: 1em; }
-h3 { font-size: 1.25em; margin-top: 0.8em; }
-h4 { font-size: 1.1em; margin-top: 0.6em; }
-blockquote { border-left: 4px solid #ddd; padding-left: 15px; color: #666; margin: 1em 0; word-wrap: break-word; }
-pre { background: #f5f5f5; border: 1px solid #ddd; padding: 10px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word; max-width: 100%; }
-code { background: #f0f0f0; padding: 2px 4px; border-radius: 3px; }
-</style>
-</head>
-<body>
-)";
+// ----- Section Operations -----
+void MainWindow::selectSection(int index) {
+    selected_ = index;
+    last_change_time_ = 0;  // Edits to different sections are separate undo steps
+    refresh();
     
-    std::istringstream stream(markdown);
-    std::string line;
-    bool in_quote = false;
-    bool in_code = false;
-    bool in_paragraph = false;
-    
-    while (std::getline(stream, line)) {
-        // Code block
-        if (line.substr(0, 3) == "```") {
-            if (!in_code) {
-                if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-                html += "<pre><code>";
-                in_code = true;
-            } else {
-                html += "</code></pre>\n";
-                in_code = false;
-            }
-            continue;
-        }
-        
-        if (in_code) {
-            html += line + "\n";
-            continue;
-        }
-        
-        // Document title (# Title)
-        if (line.substr(0, 2) == "# ") {
-            if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-            html += "<h1>" + line.substr(2) + "</h1>\n";
-        }
-        // Level 1 heading (## Heading)
-        else if (line.substr(0, 3) == "## ") {
-            if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-            html += "<h2>" + line.substr(3) + "</h2>\n";
-        }
-        // Level 2 heading (### Heading)
-        else if (line.substr(0, 4) == "### ") {
-            if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-            html += "<h3>" + line.substr(4) + "</h3>\n";
-        }
-        // Level 3 heading (#### Heading)
-        else if (line.substr(0, 5) == "#### ") {
-            if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-            html += "<h4>" + line.substr(5) + "</h4>\n";
-        }
-        // Blockquote (> text)
-        else if (line.substr(0, 2) == "> ") {
-            if (!in_quote) {
-                if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-                html += "<blockquote>";
-                in_quote = true;
-            }
-            html += line.substr(2) + "<br>\n";
-        }
-        // Empty line
-        else if (line.empty()) {
-            if (in_quote) {
-                html += "</blockquote>\n";
-                in_quote = false;
-            }
-            if (in_paragraph) {
-                html += "</p>\n";
-                in_paragraph = false;
-            }
-        }
-        // Normal text
-        else {
-            if (in_quote) {
-                html += "</blockquote>\n";
-                in_quote = false;
-            }
-            if (!in_paragraph) {
-                html += "<p>";
-                in_paragraph = true;
-            }
-            html += line + " ";
-        }
+    // Show the text from the beginning
+    GtkTextBuffer* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view_));
+    GtkTextIter start;
+    gtk_text_buffer_get_start_iter(buffer, &start);
+    gtk_text_buffer_place_cursor(buffer, &start);
+    gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(text_view_), gtk_text_buffer_get_insert(buffer), 0, FALSE, 0, 0);
+}
+
+void MainWindow::editText() {
+    gtk_stack_set_visible_child_name(GTK_STACK(pages_), "text");
+    gtk_widget_grab_focus(text_view_);
+}
+
+// Adds an empty section after the selected one and its subsections
+void MainWindow::newSection() {
+    Section section;
+    section.name = "New section";
+    size_t index = document_.sections.size();
+    if (selected_ >= 0) {
+        index = document_.subtreeEnd(static_cast<size_t>(selected_));
+        section.level = document_.sections[selected_].level;
     }
+    document_.sections.insert(document_.sections.begin() + static_cast<std::ptrdiff_t>(index), section);
+    selected_ = static_cast<int>(index);
+    last_change_time_ = 0;
+    markChanged();
+    last_change_time_ = 0;
     
-    if (in_paragraph) html += "</p>\n";
-    if (in_quote) html += "</blockquote>\n";
-    if (in_code) html += "</code></pre>\n";
+    gtk_stack_set_visible_child_name(GTK_STACK(pages_), "text");
+    gtk_widget_grab_focus(headline_entry_);
+}
+
+void MainWindow::moveSection(size_t index, size_t before) {
+    selected_ = static_cast<int>(document_.moveSubtree(index, before));
+    last_change_time_ = 0;
+    markChanged();
+    refresh();
+    scrollPreviewTo(selected_);
+}
+
+void MainWindow::removeSection(int index) {
+    document_.sections.erase(document_.sections.begin() + index);
+    selected_ = std::min(index, static_cast<int>(document_.sections.size()) - 1);
+    last_change_time_ = 0;
+    markChanged();
+}
+
+void MainWindow::markChanged() {
+    std::string new_state = document_.serialize();
+    if (new_state == state_) return;
     
-    html += "</body></html>";
-    return html;
+    // Typing quickly counts as one undo step
+    const gint64 now = g_get_monotonic_time();
+    GtkWidget* focus = gtk_window_get_focus(getWindow());
+    const bool continues_last_change = !undo_states_.empty() && redo_states_.empty() &&
+                                       now - last_change_time_ < G_USEC_PER_SEC &&
+                                       (GTK_IS_ENTRY(focus) || GTK_IS_TEXT_VIEW(focus));
+    if (!continues_last_change) {
+        const size_t max_undo_steps = 50;
+        if (undo_states_.size() == max_undo_steps) undo_states_.erase(undo_states_.begin());
+        undo_states_.push_back(state_);
+    }
+    last_change_time_ = now;
+    redo_states_.clear();
+    state_ = new_state;
+    refresh();
+}
+
+void MainWindow::undo() {
+    if (undo_states_.empty()) return;
+    redo_states_.push_back(state_);
+    std::string state = undo_states_.back();
+    undo_states_.pop_back();
+    restoreState(state);
+}
+
+void MainWindow::redo() {
+    if (redo_states_.empty()) return;
+    undo_states_.push_back(state_);
+    std::string state = redo_states_.back();
+    redo_states_.pop_back();
+    restoreState(state);
+}
+
+void MainWindow::restoreState(const std::string& state) {
+    const std::vector<Section> old_sections = document_.sections;
+    document_ = Document::parse(state);
+    const std::vector<Section>& sections = document_.sections;
+    
+    // Select the first section that changed
+    size_t changed = 0;
+    while (changed < sections.size() && changed < old_sections.size() &&
+           sections[changed] == old_sections[changed]) ++changed;
+    const bool only_title_changed = changed == sections.size() && changed == old_sections.size();
+    if (!only_title_changed) selected_ = static_cast<int>(changed);
+    selected_ = std::min(selected_, static_cast<int>(sections.size()) - 1);
+    state_ = state;
+    last_change_time_ = 0;
+    refresh();
+    gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(text_view_),
+        gtk_text_buffer_get_insert(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view_))));
+}
+
+void MainWindow::resetHistory() {
+    undo_states_.clear();
+    redo_states_.clear();
+    last_change_time_ = 0;
+    state_ = saved_state_ = document_.serialize();
+    refresh();
+}
+
+void MainWindow::refresh() {
+    has_unsaved_changes_ = state_ != saved_state_;
+    updateTitle();
+    gtk_widget_set_sensitive(undo_item_, !undo_states_.empty());
+    gtk_widget_set_sensitive(redo_item_, !redo_states_.empty());
+    
+    updating_ = true;
+    // Only set what differs, so that typing does not move the cursor
+    auto set_text = [](GtkWidget* entry, const std::string& text) {
+        if (text != gtk_entry_get_text(GTK_ENTRY(entry))) gtk_entry_set_text(GTK_ENTRY(entry), text.c_str());
+    };
+    set_text(document_title_entry_, document_.title);
+    
+    const Section section = selected_ < 0 ? Section() : document_.sections[selected_];
+    set_text(headline_entry_, section.headline);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(level_combo_), section.level - 1);
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(type_combo_), section.type.c_str());
+    gtk_widget_set_sensitive(section_bar_, selected_ >= 0);
+    setBufferText(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view_)), section.content);
+    gtk_widget_set_sensitive(text_view_, selected_ >= 0);
+    
+    outline_.update(document_, selected_);
+    gtk_stack_set_visible_child_name(GTK_STACK(sections_stack_), document_.sections.empty() ? "hint" : "sections");
+    updating_ = false;
+    
+    updatePreview();
 }
 
 void MainWindow::updatePreview() {
-    if (!preview_web_view_ || !section_manager_) {
-        return;
+    // Show exactly what the Markdown export writes
+    std::string body = markdownToHtml(document_.toMarkdown());
+    
+    // Relative image paths refer to the folder of the set
+    std::string base_uri = "file:///";
+    if (!current_set_file_.empty()) {
+        gchar* folder = g_path_get_dirname(current_set_file_.c_str());
+        gchar* uri = g_filename_to_uri(folder, NULL, NULL);
+        if (uri) base_uri = std::string(uri) + "/";
+        g_free(uri);
+        g_free(folder);
     }
     
-    // Generate Markdown content
-    std::string markdown_content = section_manager_->generateMarkdown(getDocumentTitle());
+    if (body != preview_body_ || base_uri != preview_base_uri_) {
+        preview_body_ = body;
+        preview_base_uri_ = base_uri;
+        if (preview_loaded_) sendPreviewBody();  // Otherwise sent once loaded
+    }
+}
+
+// Replaces the content in place, which keeps the scroll position
+void MainWindow::sendPreviewBody() {
+    GVariantBuilder arguments;
+    g_variant_builder_init(&arguments, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&arguments, "{sv}", "base", g_variant_new_string(preview_base_uri_.c_str()));
+    g_variant_builder_add(&arguments, "{sv}", "html", g_variant_new_string(preview_body_.c_str()));
+    webkit_web_view_call_async_javascript_function(preview_web_view_,
+        "document.querySelector('base').href = base; document.body.innerHTML = html;", -1,
+        g_variant_builder_end(&arguments), NULL, NULL, NULL, NULL, NULL);
+}
+
+void MainWindow::scrollPreviewTo(int index) {
+    if (!preview_loaded_ || index < 0) return;
     
-    // Convert to HTML for rendering
-    std::string html_content = convertAsciiDocToHTML(markdown_content);
-    
-    // Load HTML content into WebView
-    webkit_web_view_load_html(preview_web_view_, html_content.c_str(), nullptr);
+    // The section starts after everything that the sections before it produce
+    const std::string before = markdownToHtml(document_.toMarkdown(static_cast<size_t>(index)));
+    GVariantBuilder arguments;
+    g_variant_builder_init(&arguments, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&arguments, "{sv}", "before", g_variant_new_string(before.c_str()));
+    webkit_web_view_call_async_javascript_function(preview_web_view_,
+        "const body = document.implementation.createHTMLDocument('').body;"
+        "body.innerHTML = before;"
+        "const start = document.body.children[body.childElementCount];"
+        "if (start) start.scrollIntoView();", -1,
+        g_variant_builder_end(&arguments), NULL, NULL, NULL, NULL, NULL);
 }
 
 GtkWindow* MainWindow::getWindow() const {

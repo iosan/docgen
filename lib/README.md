@@ -8,4 +8,5 @@ This folder is intended for external libraries, static or dynamic libraries, and
 
 ## Current Contents
 
-*This folder may be empty if no external libraries are present.*
+- `md4c/`: [MD4C](https://github.com/mity/md4c) 0.5.2, a Markdown parser (MIT license).
+  Used to render the preview. Unmodified source files.

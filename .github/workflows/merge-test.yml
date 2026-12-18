@@ -27,6 +27,5 @@ jobs:
       - name: Build
         run: cmake --build build
 
-      # Optional: Run tests with Xvfb for GUI support (if you have tests)
       - name: Run tests (headless with Xvfb)
-        run: xvfb-run ctest --test-dir build || true
+        run: xvfb-run -a ctest --test-dir build --output-on-failure

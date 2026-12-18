@@ -15,8 +15,7 @@ sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 # This is fetched automatically by CMake, but you can install system version if needed
 # sudo apt-get install -y libgtest-dev
 
-# Optional: lcov/genhtml for coverage
+# Optional: lcov for coverage (includes genhtml)
 sudo apt-get install -y lcov
-sudo apt-get install -y genhtml
 
 echo "All dependencies installed. You can now run cmake and make to build docgen."
