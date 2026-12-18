@@ -30,11 +30,13 @@ static void openFiles(GtkApplication* app, GFile** files, gint n_files, const gc
     activate(app, user_data);
     
     auto* main_window = static_cast<MainWindow*>(g_object_get_data(G_OBJECT(app), "main_window"));
+    std::vector<std::string> paths;
     for (gint i = 0; i < n_files; ++i) {
         gchar* path = g_file_get_path(files[i]);
-        if (path) main_window->openFile(path);
+        if (path) paths.push_back(path);
         g_free(path);
     }
+    main_window->openFiles(paths);
 }
 
 int main(int argc, char** argv) {

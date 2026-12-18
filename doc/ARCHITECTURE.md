@@ -59,8 +59,14 @@ flowchart LR
     H --> W[Show in preview]
 ```
 
-Opening or clearing a set triggers the same notifications, so `MainWindow` resets
-the unsaved flag at the end of both.
+Changes that belong together, such as adding several files, set `updating_` so that
+they count as one.
+
+### Undo and unsaved changes
+`SectionManager::serialize()` returns the document as `.docgenset` text.
+`markChanged()` compares it with the previous state and keeps the old one for undo.
+Undo loads that text again. The set counts as unsaved while the current state
+differs from the last saved one, so undoing every change clears the mark.
 
 ### Preview
 The preview renders the same text that Markdown export writes. `markdownToHtml()`
@@ -69,17 +75,17 @@ change replaces its content, which keeps the scroll position. Scripts in section
 text are blocked by the web view's settings and by the page's content policy.
 
 ### Saving
-`MainWindow::saveSet()` handles every save, including the one before an export. It
-returns `false` if the user cancels or writing fails, and callers then stop.
-`promptSaveIfNeeded()` runs before open, clear, quit and window close.
+`MainWindow::save()` writes to the current file, or calls `saveAs()` if there is
+none. Both return `false` if the user cancels or writing fails, and callers then
+stop. `promptSaveIfNeeded()` runs before open, clear, export, quit and window close.
 
 ### Single window
 `GtkApplication` allows one running instance. Starting DocGen again activates the
 first one, which brings its existing window to the front.
 
 Files named on the command line reach that instance through the application's
-`open` signal. `MainWindow::openFile()` then loads a `.docgenset` file as the
-current set and adds any other file as a section.
+`open` signal. `MainWindow::openFiles()` then loads a `.docgenset` file as the
+current set and adds any other file as a section. Dropped files take the same path.
 
 ## File Structure
 

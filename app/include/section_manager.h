@@ -26,6 +26,10 @@ public:
     void setOnContentChangedCallback(std::function<void()> callback);
     void notifyContentChanged();
 
+    // ----- File Drops -----
+    void setOnFilesDroppedCallback(std::function<void(std::vector<std::string>)> callback);
+    void acceptFileDrops(GtkWidget* widget);
+
     // ----- Section Operations -----
     void addSection(const std::string& header, const std::string& content = std::string());
     void deleteSection(TextSection* section);
@@ -45,6 +49,9 @@ public:
     // ----- Save/Load Operations -----
     bool saveToFile(const std::string& filepath, const std::string& title = "") const;
     bool loadFromFile(const std::string& filepath);
+    // The same .docgenset text, in memory
+    std::string serialize(const std::string& title = "") const;
+    void deserialize(const std::string& text);
 
     // ----- Section Data Access -----
     std::vector<std::pair<std::string, std::string>> getSectionsInOrder() const;
@@ -72,8 +79,10 @@ private:
     
     // Callback for content changes
     std::function<void()> on_content_changed_;
+    std::function<void(std::vector<std::string>)> on_files_dropped_;
     
     void createMainSection();
+    void handleDroppedFiles(GtkSelectionData* selection_data);
     void setupDragAndDrop(GtkWidget* order_button, int position);
     
     // Drag and drop callbacks

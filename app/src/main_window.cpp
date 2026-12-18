@@ -1,5 +1,7 @@
 #include "main_window.h"
 #include "markdown_html.h"
+#include "text_section.h"
+#include <cstring>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -25,6 +27,7 @@ MainWindow::MainWindow(GtkApplication* app)
 
     createMenuBar();
     createUI();
+    resetHistory();
 
     // Offer to save before the window is closed
     g_signal_connect(window_, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer data) -> gboolean {
@@ -37,7 +40,7 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::updateTitle() {
-    std::string title = "Doc Generator";
+    std::string title = has_unsaved_changes_ ? "*Doc Generator" : "Doc Generator";
     if (!current_set_file_.empty()) {
         // Extract just the filename from the path
         size_t last_slash = current_set_file_.find_last_of("/\\");
@@ -53,66 +56,65 @@ void MainWindow::createMenuBar() {
     GtkWidget* menu_bar = gtk_menu_bar_new();
     gtk_box_pack_start(GTK_BOX(main_vbox_), menu_bar, FALSE, FALSE, 0);
 
+    GtkAccelGroup* shortcuts = gtk_accel_group_new();
+    gtk_window_add_accel_group(GTK_WINDOW(window_), shortcuts);
+    g_object_unref(shortcuts);
+    
+    const GdkModifierType ctrl = GDK_CONTROL_MASK;
+    const GdkModifierType ctrl_shift = (GdkModifierType)(GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+
+    auto add_menu = [menu_bar](const char* label) {
+        GtkWidget* menu = gtk_menu_new();
+        GtkWidget* item = gtk_menu_item_new_with_label(label);
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), menu);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu_bar), item);
+        return menu;
+    };
+    auto add_item = [this, shortcuts](GtkWidget* menu, const char* label,
+                                      void (*callback)(GtkMenuItem*, gpointer),
+                                      guint key = 0, GdkModifierType modifiers = (GdkModifierType)0) {
+        GtkWidget* item = gtk_menu_item_new_with_label(label);
+        g_signal_connect(item, "activate", G_CALLBACK(callback), this);
+        if (key) gtk_widget_add_accelerator(item, "activate", shortcuts, key, modifiers, GTK_ACCEL_VISIBLE);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+        return item;
+    };
+    auto add_separator = [](GtkWidget* menu) {
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    };
+
     // File menu
-    GtkWidget* file_menu = gtk_menu_new();
-    GtkWidget* file_item = gtk_menu_item_new_with_label("File");
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(file_item), file_menu);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu_bar), file_item);
-
-    GtkWidget* save_set_item = gtk_menu_item_new_with_label("Save Set...");
-    g_signal_connect(save_set_item, "activate", G_CALLBACK(onSaveSet), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), save_set_item);
-
-    GtkWidget* open_set_item = gtk_menu_item_new_with_label("Open Set...");
-    g_signal_connect(open_set_item, "activate", G_CALLBACK(onOpenSet), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), open_set_item);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), gtk_separator_menu_item_new());
-
-    GtkWidget* quit_item = gtk_menu_item_new_with_label("Quit");
-    g_signal_connect(quit_item, "activate", G_CALLBACK(onQuit), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), quit_item);
+    GtkWidget* file_menu = add_menu("File");
+    add_item(file_menu, "Open Set...", onOpenSet, GDK_KEY_o, ctrl);
+    add_item(file_menu, "Save", onSave, GDK_KEY_s, ctrl);
+    add_item(file_menu, "Save As...", onSaveAs, GDK_KEY_s, ctrl_shift);
+    add_separator(file_menu);
+    add_item(file_menu, "Export Markdown...", onExportMarkdown, GDK_KEY_e, ctrl);
+    add_item(file_menu, "Export AsciiDoc...", onExportAsciiDoc);
+    add_separator(file_menu);
+    add_item(file_menu, "Quit", onQuit, GDK_KEY_q, ctrl);
 
     // Edit menu
-    GtkWidget* edit_menu = gtk_menu_new();
-    GtkWidget* edit_item = gtk_menu_item_new_with_label("Edit");
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(edit_item), edit_menu);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu_bar), edit_item);
-
-    GtkWidget* add_item = gtk_menu_item_new_with_label("Add Text Section");
-    g_signal_connect(add_item, "activate", G_CALLBACK(onAddSection), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), add_item);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), gtk_separator_menu_item_new());
-
-    GtkWidget* create_doc_item = gtk_menu_item_new_with_label("Create AsciiDoc...");
-    g_signal_connect(create_doc_item, "activate", G_CALLBACK(onCreateDoc), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), create_doc_item);
-
-    GtkWidget* create_md_item = gtk_menu_item_new_with_label("Create Markdown...");
-    g_signal_connect(create_md_item, "activate", G_CALLBACK(onCreateMarkdown), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), create_md_item);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), gtk_separator_menu_item_new());
-
-    GtkWidget* clear_item = gtk_menu_item_new_with_label("Clear All");
-    g_signal_connect(clear_item, "activate", G_CALLBACK(onClearAll), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), clear_item);
+    GtkWidget* edit_menu = add_menu("Edit");
+    undo_item_ = add_item(edit_menu, "Undo", [](GtkMenuItem*, gpointer data) {
+        static_cast<MainWindow*>(data)->undo();
+    }, GDK_KEY_z, ctrl);
+    redo_item_ = add_item(edit_menu, "Redo", [](GtkMenuItem*, gpointer data) {
+        static_cast<MainWindow*>(data)->redo();
+    }, GDK_KEY_z, ctrl_shift);
+    add_separator(edit_menu);
+    add_item(edit_menu, "Add Files...", onAddSection);
+    add_separator(edit_menu);
+    add_item(edit_menu, "Clear All", onClearAll);
 
     // About menu
-    GtkWidget* about_menu = gtk_menu_new();
-    GtkWidget* about_menu_item = gtk_menu_item_new_with_label("About");
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(about_menu_item), about_menu);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu_bar), about_menu_item);
-
-    GtkWidget* about_item = gtk_menu_item_new_with_label("About Text Viewer");
-    g_signal_connect(about_item, "activate", G_CALLBACK(onAbout), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(about_menu), about_item);
+    add_item(add_menu("About"), "About DocGen", onAbout);
     
     // Plus icon menu item (add text section)
     GtkWidget* add_icon_item = gtk_menu_item_new();
     GtkWidget* add_icon = gtk_image_new_from_icon_name("list-add", GTK_ICON_SIZE_MENU);
     gtk_container_add(GTK_CONTAINER(add_icon_item), add_icon);
+    gtk_widget_set_tooltip_text(add_icon_item, "Add files");
     g_signal_connect(add_icon_item, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer data) -> gboolean {
         onAddSection(nullptr, data);
         return TRUE;
@@ -123,6 +125,7 @@ void MainWindow::createMenuBar() {
     GtkWidget* clear_icon_item = gtk_menu_item_new();
     GtkWidget* clear_icon = gtk_image_new_from_icon_name("user-trash", GTK_ICON_SIZE_MENU);
     gtk_container_add(GTK_CONTAINER(clear_icon_item), clear_icon);
+    gtk_widget_set_tooltip_text(clear_icon_item, "Clear all");
     g_signal_connect(clear_icon_item, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer data) -> gboolean {
         onClearAll(nullptr, data);
         return TRUE;
@@ -348,7 +351,25 @@ void MainWindow::createUI() {
     gtk_widget_set_margin_start(main_scrolled, 12);
     gtk_widget_set_margin_end(main_scrolled, 12);
     gtk_widget_set_margin_bottom(main_scrolled, 8);
-    gtk_box_pack_start(GTK_BOX(sections_vbox), main_scrolled, TRUE, TRUE, 0);
+    
+    // Hint shown while there are no sections
+    GtkWidget* hint = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_valign(hint, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(hint, GTK_ALIGN_CENTER);
+    gtk_box_pack_start(GTK_BOX(hint), gtk_label_new("Drop text files here to start your document, or"),
+                       FALSE, FALSE, 0);
+    GtkWidget* hint_button = gtk_button_new_with_label("Add Files...");
+    gtk_widget_set_halign(hint_button, GTK_ALIGN_CENTER);
+    g_signal_connect_swapped(hint_button, "clicked", G_CALLBACK(+[](gpointer data) {
+        onAddSection(nullptr, data);
+    }), this);
+    gtk_box_pack_start(GTK_BOX(hint), hint_button, FALSE, FALSE, 0);
+    
+    sections_stack_ = gtk_stack_new();
+    gtk_stack_add_named(GTK_STACK(sections_stack_), hint, "hint");
+    gtk_stack_add_named(GTK_STACK(sections_stack_), main_scrolled, "sections");
+    gtk_widget_show_all(sections_stack_);
+    gtk_box_pack_start(GTK_BOX(sections_vbox), sections_stack_, TRUE, TRUE, 0);
     
     // Container for all text views
     GtkWidget* text_container = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
@@ -367,6 +388,12 @@ void MainWindow::createUI() {
     section_manager_->setOnContentChangedCallback([this]() {
         markChanged();
     });
+    
+    // Files can be dropped anywhere in the window
+    section_manager_->setOnFilesDroppedCallback([this](std::vector<std::string> filepaths) {
+        openFiles(filepaths);
+    });
+    section_manager_->acceptFileDrops(window_);
 }
 
 GtkWidget* MainWindow::createPreview() {
@@ -396,6 +423,7 @@ GtkWidget* MainWindow::createPreview() {
     preview_web_view_ = WEBKIT_WEB_VIEW(webkit_web_view_new());
     // Never run scripts from imported text; sendPreviewBody() still can
     webkit_settings_set_enable_javascript_markup(webkit_web_view_get_settings(preview_web_view_), FALSE);
+    gtk_drag_dest_unset(GTK_WIDGET(preview_web_view_));  // Let the window handle dropped files
     gtk_box_pack_start(GTK_BOX(vbox), GTK_WIDGET(preview_web_view_), TRUE, TRUE, 0);
     
     g_signal_connect(preview_web_view_, "load-changed",
@@ -439,207 +467,83 @@ void MainWindow::onAddSection(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
     
-    GtkWidget* dialog = gtk_file_chooser_dialog_new("Add Text File",
+    GtkWidget* dialog = gtk_file_chooser_dialog_new("Add Files",
                                                      window->getWindow(),
                                                      GTK_FILE_CHOOSER_ACTION_OPEN,
                                                      "_Cancel", GTK_RESPONSE_CANCEL,
                                                      "_Add", GTK_RESPONSE_ACCEPT,
                                                      NULL);
+    gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(dialog), TRUE);
+    std::vector<std::string> filepaths;
 
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
-        char* filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        window->addTextFile(filename);
-        g_free(filename);
+        GSList* filenames = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(dialog));
+        for (GSList* l = filenames; l != NULL; l = l->next) {
+            filepaths.push_back(static_cast<char*>(l->data));
+        }
+        g_slist_free_full(filenames, g_free);
     }
 
     gtk_widget_destroy(dialog);
+    window->openFiles(filepaths);
 }
 
-void MainWindow::onCreateDoc(GtkMenuItem* item, gpointer user_data) {
+void MainWindow::onExportAsciiDoc(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
-    
-    // First, ensure the set is saved
-    if (window->current_set_file_.empty() || window->has_unsaved_changes_) {
-        if (!window->saveSet()) return;
-    }
-    
-    // Now create the AsciiDoc file
-    GtkWidget* doc_dialog = gtk_file_chooser_dialog_new("Create AsciiDoc",
-                                                         window->getWindow(),
-                                                         GTK_FILE_CHOOSER_ACTION_SAVE,
-                                                         "_Cancel", GTK_RESPONSE_CANCEL,
-                                                         "_Save", GTK_RESPONSE_ACCEPT,
-                                                         NULL);
-    
-    // Add file filter for .adoc files
-    GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "AsciiDoc files (*.adoc)");
-    gtk_file_filter_add_pattern(filter, "*.adoc");
-    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(doc_dialog), filter);
-    
-    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(doc_dialog), TRUE);
-    
-    // Set default filename based on set filename, replacing .docgenset with .adoc
-    if (!window->current_set_file_.empty()) {
-        // Extract directory and filename
-        size_t last_slash = window->current_set_file_.find_last_of("/\\");
-        std::string directory;
-        std::string filename;
-        
-        if (last_slash != std::string::npos) {
-            directory = window->current_set_file_.substr(0, last_slash);
-            filename = window->current_set_file_.substr(last_slash + 1);
-        } else {
-            filename = window->current_set_file_;
-        }
-        
-        // Replace .docgenset extension with .adoc, or add .adoc if not present
-        if (filename.length() >= 10 && 
-            filename.substr(filename.length() - 10) == ".docgenset") {
-            filename = filename.substr(0, filename.length() - 10) + ".adoc";
-        } else if (filename.length() < 5 || 
-                   filename.substr(filename.length() - 5) != ".adoc") {
-            // Only append .adoc if it doesn't already have it
-            filename += ".adoc";
-        }
-        
-        // Set directory if we have one
-        if (!directory.empty()) {
-            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(doc_dialog), directory.c_str());
-        }
-        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(doc_dialog), filename.c_str());
-    } else {
-        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(doc_dialog), "document.adoc");
-    }
-    
-    gint doc_response = gtk_dialog_run(GTK_DIALOG(doc_dialog));
-    gchar* doc_filename = NULL;
-    
-    if (doc_response == GTK_RESPONSE_ACCEPT) {
-        doc_filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(doc_dialog));
-    }
-    
-    // Destroy dialog immediately after getting response
-    gtk_widget_destroy(doc_dialog);
-    
-    if (doc_response == GTK_RESPONSE_ACCEPT && doc_filename) {
-        // Get document title from input box
-        std::string doc_title = window->getDocumentTitle();
-        
-        // Generate AsciiDoc content
-        std::string asciidoc_content = window->section_manager_->generateAsciiDoc(doc_title);
-        
-        // Write to file
-        std::ofstream doc_file(doc_filename);
-        if (doc_file.is_open()) {
-            doc_file << asciidoc_content;
-            doc_file.close();
-        } else {
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_OK,
-                                                             "Failed to create AsciiDoc file.");
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
-        }
-        
-        g_free(doc_filename);
-    }
+    window->exportDocument("AsciiDoc", ".adoc", window->section_manager_->generateAsciiDoc(window->getDocumentTitle()));
 }
 
-void MainWindow::onCreateMarkdown(GtkMenuItem* item, gpointer user_data) {
+void MainWindow::onExportMarkdown(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
-    
-    // First, ensure the set is saved
-    if (window->current_set_file_.empty() || window->has_unsaved_changes_) {
-        if (!window->saveSet()) return;
+    window->exportDocument("Markdown", ".md", window->section_manager_->generateMarkdown(window->getDocumentTitle()));
+}
+
+void MainWindow::exportDocument(const char* format, const std::string& extension, const std::string& content) {
+    if (!promptSaveIfNeeded()) {
+        return; // User cancelled
     }
     
-    // Now create the Markdown file
-    GtkWidget* doc_dialog = gtk_file_chooser_dialog_new("Create Markdown",
-                                                         window->getWindow(),
-                                                         GTK_FILE_CHOOSER_ACTION_SAVE,
-                                                         "_Cancel", GTK_RESPONSE_CANCEL,
-                                                         "_Save", GTK_RESPONSE_ACCEPT,
-                                                         NULL);
-    
-    // Add file filter for .md files
+    GtkWidget* dialog = gtk_file_chooser_dialog_new((std::string("Export ") + format).c_str(),
+                                                     getWindow(),
+                                                     GTK_FILE_CHOOSER_ACTION_SAVE,
+                                                     "_Cancel", GTK_RESPONSE_CANCEL,
+                                                     "_Export", GTK_RESPONSE_ACCEPT,
+                                                     NULL);
     GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "Markdown files (*.md)");
-    gtk_file_filter_add_pattern(filter, "*.md");
-    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(doc_dialog), filter);
+    gtk_file_filter_set_name(filter, (std::string(format) + " files (*" + extension + ")").c_str());
+    gtk_file_filter_add_pattern(filter, ("*" + extension).c_str());
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
+    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog), TRUE);
     
-    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(doc_dialog), TRUE);
-    
-    // Set default filename based on set filename, replacing .docgenset with .md
-    if (!window->current_set_file_.empty()) {
-        // Extract directory and filename
-        size_t last_slash = window->current_set_file_.find_last_of("/\\");
-        std::string directory;
-        std::string filename;
-        
-        if (last_slash != std::string::npos) {
-            directory = window->current_set_file_.substr(0, last_slash);
-            filename = window->current_set_file_.substr(last_slash + 1);
-        } else {
-            filename = window->current_set_file_;
-        }
-        
-        // Replace .docgenset extension with .md, or add .md if not present
-        if (filename.length() >= 10 && 
-            filename.substr(filename.length() - 10) == ".docgenset") {
-            filename = filename.substr(0, filename.length() - 10) + ".md";
-        } else if (filename.length() < 3 || 
-                   filename.substr(filename.length() - 3) != ".md") {
-            // Only append .md if it doesn't already have it
-            filename += ".md";
-        }
-        
-        // Set directory if we have one
-        if (!directory.empty()) {
-            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(doc_dialog), directory.c_str());
-        }
-        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(doc_dialog), filename.c_str());
-    } else {
-        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(doc_dialog), "document.md");
+    // Suggest the name and folder of the set
+    std::string name = "document";
+    if (!current_set_file_.empty()) {
+        gchar* folder = g_path_get_dirname(current_set_file_.c_str());
+        gchar* basename = g_path_get_basename(current_set_file_.c_str());
+        gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog), folder);
+        name = basename;
+        if (g_str_has_suffix(basename, ".docgenset")) name.resize(name.size() - strlen(".docgenset"));
+        g_free(basename);
+        g_free(folder);
     }
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), (name + extension).c_str());
     
-    gint doc_response = gtk_dialog_run(GTK_DIALOG(doc_dialog));
-    gchar* doc_filename = NULL;
-    
-    if (doc_response == GTK_RESPONSE_ACCEPT) {
-        doc_filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(doc_dialog));
+    gchar* filename = NULL;
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
     }
+    gtk_widget_destroy(dialog);
     
-    // Destroy dialog immediately after getting response
-    gtk_widget_destroy(doc_dialog);
-    
-    if (doc_response == GTK_RESPONSE_ACCEPT && doc_filename) {
-        // Get document title from input box
-        std::string doc_title = window->getDocumentTitle();
-        
-        // Generate Markdown content
-        std::string markdown_content = window->section_manager_->generateMarkdown(doc_title);
-        
-        // Write to file
-        std::ofstream doc_file(doc_filename);
-        if (doc_file.is_open()) {
-            doc_file << markdown_content;
-            doc_file.close();
-        } else {
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_OK,
-                                                             "Failed to create Markdown file.");
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
+    if (filename) {
+        std::ofstream file(filename);
+        file << content;
+        file.close();
+        if (file.fail()) {
+            showError(std::string("Failed to create file: ") + filename);
         }
-        
-        g_free(doc_filename);
+        g_free(filename);
     }
 }
 
@@ -649,13 +553,14 @@ void MainWindow::onClearAll(GtkMenuItem* item, gpointer user_data) {
     if (!window->promptSaveIfNeeded()) {
         return; // User cancelled
     }
-    window->section_manager_->clearAll();
-    // Clear the document title field
-    gtk_entry_set_text(GTK_ENTRY(window->document_title_entry_), "");
-    window->has_unsaved_changes_ = false;
     window->current_set_file_ = "";
-    window->updateTitle();
-    window->updatePreview();
+    window->saved_state_ = "";
+    window->updating_ = true;
+    window->section_manager_->clearAll();
+    gtk_entry_set_text(GTK_ENTRY(window->document_title_entry_), "");
+    window->updating_ = false;
+    window->markChanged();  // Can be undone
+    window->refresh();
 }
 
 void MainWindow::onQuit(GtkMenuItem* item, gpointer user_data) {
@@ -676,18 +581,27 @@ void MainWindow::onAbout(GtkMenuItem* item, gpointer user_data) {
     gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(about_dialog), "Doc Generator");
     gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(about_dialog), "1.0");
     gtk_about_dialog_set_comments(GTK_ABOUT_DIALOG(about_dialog),
-                                   "A simple text file viewer with drag-and-drop section ordering");
+                                   "Combines text files into one structured document");
     gtk_window_set_transient_for(GTK_WINDOW(about_dialog), window->getWindow());
     gtk_dialog_run(GTK_DIALOG(about_dialog));
     gtk_widget_destroy(about_dialog);
 }
 
-void MainWindow::onSaveSet(GtkMenuItem* item, gpointer user_data) {
+void MainWindow::onSave(GtkMenuItem* item, gpointer user_data) {
     (void)item;
-    static_cast<MainWindow*>(user_data)->saveSet();
+    static_cast<MainWindow*>(user_data)->save();
 }
 
-bool MainWindow::saveSet() {
+void MainWindow::onSaveAs(GtkMenuItem* item, gpointer user_data) {
+    (void)item;
+    static_cast<MainWindow*>(user_data)->saveAs();
+}
+
+bool MainWindow::save() {
+    return current_set_file_.empty() ? saveAs() : writeSet(current_set_file_);
+}
+
+bool MainWindow::saveAs() {
     GtkWidget* dialog = gtk_file_chooser_dialog_new("Save Section Set",
                                                      getWindow(),
                                                      GTK_FILE_CHOOSER_ACTION_SAVE,
@@ -710,29 +624,22 @@ bool MainWindow::saveSet() {
     }
     gtk_widget_destroy(dialog);
     
-    if (!filename) {
-        return false; // User cancelled
-    }
-    
-    // Save the title as entered, without the "Default title" fallback
-    bool saved = section_manager_->saveToFile(filename, gtk_entry_get_text(GTK_ENTRY(document_title_entry_)));
-    if (saved) {
-        current_set_file_ = filename;
-        has_unsaved_changes_ = false;
-        updateTitle();
-        updatePreview();  // Relative image paths depend on the set's folder
-    } else {
-        GtkWidget* error_dialog = gtk_message_dialog_new(getWindow(),
-                                                         GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                         GTK_MESSAGE_ERROR,
-                                                         GTK_BUTTONS_OK,
-                                                         "Failed to save section set to file.");
-        gtk_dialog_run(GTK_DIALOG(error_dialog));
-        gtk_widget_destroy(error_dialog);
-    }
-    
+    bool saved = filename && writeSet(filename);
     g_free(filename);
     return saved;
+}
+
+bool MainWindow::writeSet(const std::string& filepath) {
+    // Save the title as entered, without the "Default title" fallback
+    if (!section_manager_->saveToFile(filepath, gtk_entry_get_text(GTK_ENTRY(document_title_entry_)))) {
+        showError("Failed to save section set: " + filepath);
+        return false;
+    }
+    current_set_file_ = filepath;
+    saved_state_ = state_;
+    last_change_time_ = 0;  // Undo can return to the saved state
+    refresh();
+    return true;
 }
 
 void MainWindow::onOpenSet(GtkMenuItem* item, gpointer user_data) {
@@ -760,47 +667,94 @@ void MainWindow::onOpenSet(GtkMenuItem* item, gpointer user_data) {
     gtk_widget_destroy(dialog);
 }
 
-void MainWindow::openFile(const std::string& filepath) {
-    const std::string extension = ".docgenset";
-    bool is_set = filepath.size() >= extension.size() &&
-                  filepath.compare(filepath.size() - extension.size(), extension.size(), extension) == 0;
-    
-    if (!g_file_test(filepath.c_str(), G_FILE_TEST_IS_REGULAR)) {
-        showError("Not a file, or it does not exist: " + filepath);
-    } else if (!is_set) {
-        addTextFile(filepath);
-    } else if (promptSaveIfNeeded()) {
-        loadSet(filepath);
+static bool isSetFile(const std::string& filepath) {
+    return g_str_has_suffix(filepath.c_str(), ".docgenset");
+}
+
+void MainWindow::openFiles(const std::vector<std::string>& filepaths) {
+    std::vector<std::string> text_files;
+    for (const std::string& filepath : filepaths) {
+        if (!isSetFile(filepath)) {
+            text_files.push_back(filepath);
+        } else if (!g_file_test(filepath.c_str(), G_FILE_TEST_IS_REGULAR)) {
+            showError("Not a file, or it does not exist: " + filepath);
+        } else if (promptSaveIfNeeded()) {
+            loadSet(filepath);
+        } else {
+            return; // User cancelled
+        }
     }
+    if (!text_files.empty()) addTextFiles(text_files);
 }
 
 void MainWindow::loadSet(const std::string& filepath) {
-    if (!section_manager_->loadFromFile(filepath)) {
-        showError("Failed to load section set from file.");
+    updating_ = true;
+    bool loaded = section_manager_->loadFromFile(filepath);
+    if (loaded) {
+        // Empty if the file has no title
+        gtk_entry_set_text(GTK_ENTRY(document_title_entry_), section_manager_->getLoadedDocumentTitle().c_str());
+    }
+    updating_ = false;
+    
+    if (!loaded) {
+        showError("Failed to load section set: " + filepath);
         return;
     }
     current_set_file_ = filepath;
-    updateTitle();
-    // Load document title from the loaded file (empty if it has none)
-    gtk_entry_set_text(GTK_ENTRY(document_title_entry_), section_manager_->getLoadedDocumentTitle().c_str());
-    // Loading fires change callbacks, so reset this last
-    has_unsaved_changes_ = false;
-    updatePreview();
+    resetHistory();
+}
+
+void MainWindow::addTextFiles(const std::vector<std::string>& filepaths) {
+    std::string errors;
+    updating_ = true;
+    for (const std::string& filepath : filepaths) {
+        try {
+            addTextFile(filepath);
+        } catch (const std::exception& e) {
+            errors += std::string(errors.empty() ? "" : "\n") + e.what();
+        }
+    }
+    updating_ = false;
+    last_change_time_ = 0;
+    markChanged();  // One undo step for all files
+    
+    if (!errors.empty()) showError(errors);
+}
+
+// "my_first-chapter.txt" becomes "My first chapter"
+static std::string headlineFromFilename(const std::string& filename) {
+    size_t dot = filename.find_last_of('.');
+    std::string headline = (dot == std::string::npos || dot == 0) ? filename : filename.substr(0, dot);
+    for (char& c : headline) {
+        if (c == '_' || c == '-') c = ' ';
+    }
+    if (headline.empty() || !g_utf8_validate(headline.c_str(), -1, NULL)) return "";
+    
+    const gchar* rest = g_utf8_next_char(headline.c_str());
+    gchar* first = g_utf8_strup(headline.c_str(), rest - headline.c_str());
+    std::string result = std::string(first) + rest;
+    g_free(first);
+    return result;
 }
 
 void MainWindow::addTextFile(const std::string& filepath) {
-    try {
-        std::string content = text_viewer_.loadFile(filepath);
-        // GTK text views only accept UTF-8 and would show nothing otherwise
-        if (!g_utf8_validate(content.data(), content.size(), NULL)) {
-            throw std::runtime_error("Not a UTF-8 text file: " + filepath);
-        }
-        gchar* basename = g_path_get_basename(filepath.c_str());
-        section_manager_->addSection(basename, content);
-        g_free(basename);
-    } catch (const std::exception& e) {
-        showError(std::string("Error loading file: ") + e.what());
+    if (!g_file_test(filepath.c_str(), G_FILE_TEST_IS_REGULAR)) {
+        throw std::runtime_error("Not a file, or it does not exist: " + filepath);
     }
+    std::string content = text_viewer_.loadFile(filepath);
+    // GTK text views only accept UTF-8 and would show nothing otherwise
+    if (!g_utf8_validate(content.data(), content.size(), NULL)) {
+        throw std::runtime_error("Not a UTF-8 text file: " + filepath);
+    }
+    
+    gchar* basename = g_path_get_basename(filepath.c_str());
+    section_manager_->addSection(basename, content);
+    // Text that starts with its own Markdown heading does not need another one
+    if (content.empty() || content[0] != '#') {
+        TextSection* section = section_manager_->getSectionAt(section_manager_->getSectionCount() - 1);
+        section->setHeadline(headlineFromFilename(basename));
+    }
+    g_free(basename);
 }
 
 void MainWindow::showError(const std::string& message) {
@@ -836,7 +790,7 @@ bool MainWindow::promptSaveIfNeeded() {
     
     if (response == GTK_RESPONSE_YES) {
         // Cancelling or failing to save must not discard the changes
-        return saveSet();
+        return save();
     } else if (response == GTK_RESPONSE_NO) {
         // Don't save, continue
         return true;
@@ -846,8 +800,73 @@ bool MainWindow::promptSaveIfNeeded() {
     }
 }
 
+std::string MainWindow::currentState() const {
+    return section_manager_->serialize(gtk_entry_get_text(GTK_ENTRY(document_title_entry_)));
+}
+
 void MainWindow::markChanged() {
-    has_unsaved_changes_ = true;
+    if (updating_) return;
+    
+    std::string new_state = currentState();
+    if (new_state == state_) return;
+    
+    // Typing quickly counts as one undo step
+    const gint64 now = g_get_monotonic_time();
+    const bool continues_last_change = !undo_states_.empty() && redo_states_.empty() &&
+                                       now - last_change_time_ < G_USEC_PER_SEC &&
+                                       GTK_IS_ENTRY(gtk_window_get_focus(getWindow()));
+    if (!continues_last_change) {
+        const size_t max_undo_steps = 50;
+        if (undo_states_.size() == max_undo_steps) undo_states_.erase(undo_states_.begin());
+        undo_states_.push_back(state_);
+    }
+    last_change_time_ = now;
+    redo_states_.clear();
+    state_ = new_state;
+    refresh();
+}
+
+void MainWindow::undo() {
+    if (undo_states_.empty()) return;
+    redo_states_.push_back(state_);
+    std::string state = undo_states_.back();
+    undo_states_.pop_back();
+    restoreState(state);
+}
+
+void MainWindow::redo() {
+    if (redo_states_.empty()) return;
+    undo_states_.push_back(state_);
+    std::string state = redo_states_.back();
+    redo_states_.pop_back();
+    restoreState(state);
+}
+
+void MainWindow::restoreState(const std::string& state) {
+    updating_ = true;
+    section_manager_->deserialize(state);
+    gtk_entry_set_text(GTK_ENTRY(document_title_entry_), section_manager_->getLoadedDocumentTitle().c_str());
+    updating_ = false;
+    state_ = state;
+    last_change_time_ = 0;
+    refresh();
+}
+
+void MainWindow::resetHistory() {
+    undo_states_.clear();
+    redo_states_.clear();
+    last_change_time_ = 0;
+    state_ = saved_state_ = currentState();
+    refresh();
+}
+
+void MainWindow::refresh() {
+    has_unsaved_changes_ = state_ != saved_state_;
+    updateTitle();
+    gtk_widget_set_sensitive(undo_item_, !undo_states_.empty());
+    gtk_widget_set_sensitive(redo_item_, !redo_states_.empty());
+    gtk_stack_set_visible_child_name(GTK_STACK(sections_stack_),
+                                     section_manager_->getSectionCount() > 0 ? "sections" : "hint");
     updatePreview();
 }
 
@@ -856,7 +875,7 @@ void MainWindow::updatePreview() {
         return;
     }
     
-    // Show exactly what "Create Markdown" would export
+    // Show exactly what the Markdown export writes
     std::string body = markdownToHtml(section_manager_->generateMarkdown(getDocumentTitle()));
     
     // Relative image paths refer to the folder of the set

@@ -5,6 +5,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Undo and Redo, including for Clear All.
+- Keyboard shortcuts for opening, saving, exporting, undo and quitting.
+- Add several files at once, or drop them anywhere in the window.
+- New sections get a headline based on the file name.
+- A hint in the empty window, and a `*` in the title for unsaved changes.
 - `docgen <file>...` opens a `.docgenset` file or adds text files as sections.
 - Tests for the main window: opening files, the save prompt and Clear All.
 - Closing the window, Quit and Clear All now offer to save unsaved changes.
@@ -13,6 +18,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - User guide, file format reference and development guide in `doc/`.
 
 ### Changed
+- Save writes to the current file without asking; Save As picks another one.
+- Exports moved to the File menu and no longer require saving the set first.
 - The preview shows how the exported Markdown file will look, including lists,
   tables, links and images. It is larger, resizable and keeps its scroll position.
 - The window is larger by default, with the preview to the right of the sections.
@@ -27,9 +34,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   added as an empty section.
 
 ### Fixed
+- Dragging a section to the empty part of the order bar puts it in the right place.
 - Scripts in imported text no longer run in the preview.
-- Exporting to AsciiDoc or Markdown no longer drops the document title from the
-  saved set, or overwrites an existing set without asking.
+- Saving as part of an export no longer drops the document title, or overwrites a
+  different set without asking.
 - Edits to headlines, levels, types and the document title, as well as deleting
   and reordering sections, now count as unsaved changes.
 - Choosing "Save" and then cancelling the file dialog no longer discards changes.

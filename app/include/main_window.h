@@ -10,7 +10,10 @@
 
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
+#include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 #include "section_manager.h"
 #include "text_viewer.h"
 
@@ -27,8 +30,17 @@ public:
     bool hasUnsavedChanges() const { return has_unsaved_changes_; }
 
     // ----- File Operations -----
-    // Opens a .docgenset file as the current set; adds any other file as a section
-    void openFile(const std::string& filepath);
+    // Opens .docgenset files as the current set and adds all others as sections
+    void openFiles(const std::vector<std::string>& filepaths);
+    void openFile(const std::string& filepath) { openFiles({filepath}); }
+
+    // Saves to the current file, or asks for one. False if cancelled or failed
+    bool save();
+    bool saveAs();
+
+    // ----- Undo -----
+    void undo();
+    void redo();
 
 private:
     // ----- Window & Containers -----
@@ -53,26 +65,45 @@ private:
 
     // ----- Menu Callbacks (static for GTK compatibility) -----
     static void onAddSection(GtkMenuItem* item, gpointer user_data);
-    static void onSaveSet(GtkMenuItem* item, gpointer user_data);
+    static void onSave(GtkMenuItem* item, gpointer user_data);
+    static void onSaveAs(GtkMenuItem* item, gpointer user_data);
     static void onOpenSet(GtkMenuItem* item, gpointer user_data);
-    static void onCreateDoc(GtkMenuItem* item, gpointer user_data);
-    static void onCreateMarkdown(GtkMenuItem* item, gpointer user_data);
+    static void onExportAsciiDoc(GtkMenuItem* item, gpointer user_data);
+    static void onExportMarkdown(GtkMenuItem* item, gpointer user_data);
     static void onClearAll(GtkMenuItem* item, gpointer user_data);
     static void onQuit(GtkMenuItem* item, gpointer user_data);
     static void onAbout(GtkMenuItem* item, gpointer user_data);
 
     // ----- Helper Methods -----
     bool promptSaveIfNeeded(); // False if the user cancelled
-    bool saveSet(); // False if cancelled or failed
+    bool writeSet(const std::string& filepath);
+    void exportDocument(const char* format, const std::string& extension, const std::string& content);
     void markChanged();
     void loadSet(const std::string& filepath);
-    void addTextFile(const std::string& filepath);
+    void addTextFiles(const std::vector<std::string>& filepaths);
+    void addTextFile(const std::string& filepath); // Throws on failure
     void showError(const std::string& message);
     void updateTitle();
+    std::string currentState() const;
+    void restoreState(const std::string& state);
+    void resetHistory(); // The current state becomes the saved one
+    void refresh(); // Brings title, preview, menus and hint up to date
 
     // ----- State Tracking -----
     bool has_unsaved_changes_;
     std::string current_set_file_;
+    bool updating_ = false; // Ignore change notifications while applying several changes
+
+    // Each state is the document as .docgenset text
+    std::string state_;
+    std::string saved_state_;
+    std::vector<std::string> undo_states_;
+    std::vector<std::string> redo_states_;
+    gint64 last_change_time_ = 0;
+
+    GtkWidget* undo_item_ = nullptr;
+    GtkWidget* redo_item_ = nullptr;
+    GtkWidget* sections_stack_ = nullptr; // Shows a hint while there are no sections
 };
 
 #endif // MAIN_WINDOW_H

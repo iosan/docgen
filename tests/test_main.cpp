@@ -833,7 +833,7 @@ TEST_F(MainWindowTest, OpenSetIsNotAnUnsavedChange) {
 TEST_F(MainWindowTest, OpenTextFileAddsSection) {
     window->openFile(text_file);
     EXPECT_TRUE(window->hasUnsavedChanges());
-    EXPECT_EQ(title(), "Doc Generator");
+    EXPECT_EQ(title(), "*Doc Generator");
     EXPECT_EQ(dialogs_answered, 0);
 }
 
@@ -873,6 +873,48 @@ TEST_F(MainWindowTest, DontSaveDiscardsChanges) {
     EXPECT_FALSE(window->hasUnsavedChanges());
     EXPECT_EQ(title(), "Doc Generator");
     EXPECT_EQ(window->getDocumentTitle(), "Default title");
+}
+
+TEST_F(MainWindowTest, SaveWritesToCurrentFileWithoutAsking) {
+    window->openFile(set_file);
+    window->openFile(text_file);
+    EXPECT_EQ(title(), "*Doc Generator [test_window.docgenset]");
+    
+    chooseMenuItem("Save");
+    EXPECT_EQ(dialogs_answered, 0);
+    EXPECT_EQ(title(), "Doc Generator [test_window.docgenset]");
+    
+    std::string saved = TextViewer().loadFile(set_file);
+    EXPECT_NE(saved.find("[DOCUMENT_TITLE:Set Title]"), std::string::npos);
+    EXPECT_NE(saved.find("[SECTION:test_window.txt]\n[HEADLINE:Test window]"), std::string::npos);
+}
+
+TEST_F(MainWindowTest, UndoAndRedo) {
+    window->openFile(set_file);
+    window->undo();  // Opening a set cannot be undone
+    EXPECT_EQ(window->getDocumentTitle(), "Set Title");
+    
+    window->openFiles({text_file, text_file});
+    EXPECT_TRUE(window->hasUnsavedChanges());
+    window->undo();  // Both files are one step, back to the saved state
+    EXPECT_FALSE(window->hasUnsavedChanges());
+    window->redo();
+    EXPECT_TRUE(window->hasUnsavedChanges());
+    window->undo();
+    
+    chooseMenuItem("Clear All");
+    EXPECT_EQ(window->getDocumentTitle(), "Default title");
+    EXPECT_FALSE(window->hasUnsavedChanges());
+    window->undo();
+    EXPECT_EQ(window->getDocumentTitle(), "Set Title");
+    EXPECT_TRUE(window->hasUnsavedChanges());
+    EXPECT_EQ(dialogs_answered, 0);
+}
+
+TEST_F(MainWindowTest, OpenSeveralFilesReportsErrorsOnce) {
+    window->openFiles({"missing1.txt", text_file, "missing2.txt"});
+    EXPECT_EQ(dialogs_answered, 1);
+    EXPECT_TRUE(window->hasUnsavedChanges());
 }
 
 // Main function with GTK environment setup

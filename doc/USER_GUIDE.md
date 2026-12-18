@@ -9,6 +9,7 @@ Markdown or AsciiDoc.
 - [Create a document](#create-a-document)
 - [Section types](#section-types)
 - [Save and reopen your work](#save-and-reopen-your-work)
+- [Undo and shortcuts](#undo-and-shortcuts)
 - [Good to know](#good-to-know)
 
 ## Start DocGen
@@ -40,7 +41,7 @@ To see a finished document, choose **File > Open Set...** and open
 
 | | Area | What it does |
 |---|---|---|
-| 1 | Menu bar | All commands. **+** adds a text file; the trash can clears everything. |
+| 1 | Menu bar | All commands. **+** adds files; the trash can clears everything. |
 | 2 | Section Order | One button per section. Drag to reorder, and pick the section type. |
 | 3 | Main Document Title | The title at the top of the exported document. |
 | 4 | Preview | How the exported Markdown file will look. Drag its left edge to resize it. |
@@ -52,17 +53,22 @@ To see a finished document, choose **File > Open Set...** and open
 
 ### 1. Add text files
 
-Choose **Edit > Add Text Section**, or click **+**, and pick a file. Repeat for
-each file. Files must be plain text in UTF-8.
+Drop files from your file manager anywhere in the window, or click **Add Files...**
+and pick one or more. Once you have sections, use **+** or **Edit > Add Files...**
+to add more. Files must be plain text in UTF-8.
 
-![Edit menu](images/edit_menu.png)
+![Empty window with the Add Files button](images/empty_window.png)
 
 ### 2. Set the title and headlines
 
 Enter a title under **Main Document Title**. If you leave it empty, the export
 uses "Default title".
 
-Give each section a headline and choose its level. The document title is the top
+DocGen suggests a headline from each file name: `my_first-chapter.txt` becomes "My
+first chapter". If a file starts with `#`, the headline stays empty, because the
+text already brings its own Markdown heading.
+
+Change the headlines as you like and choose a level for each. The document title is the top
 heading, so section headlines start one level below it:
 
 | Level | Markdown | AsciiDoc |
@@ -78,7 +84,8 @@ export writes the file name as a line of normal text instead.
 ### 3. Put the sections in order
 
 Drag the buttons under **Section Order**, dropping one onto the left or right
-half of another. The section you are dragging is faded.
+half of another, or into the empty space at the end. The section you are dragging
+is faded.
 
 ![Dragging a section to the front](images/section_order_drag.png)
 
@@ -87,9 +94,9 @@ II sections that follow it.
 
 ### 4. Export
 
-Choose **Edit > Create Markdown...** or **Edit > Create AsciiDoc...**. If you have
-unsaved changes, DocGen asks you to save the set first, then asks where to put the
-exported file.
+Choose **File > Export Markdown...** or **File > Export AsciiDoc...** and pick where
+to put the file. If you have unsaved changes, DocGen first asks whether to save the
+set. Choose **Don't Save** to export without saving.
 
 To get HTML, PDF or Word, convert the exported file with a tool such as
 [Pandoc](https://pandoc.org/) or [Asciidoctor](https://asciidoctor.org/).
@@ -109,27 +116,45 @@ such as bold text, is shown literally.
 
 ## Save and reopen your work
 
-A *set* holds your whole document: title, sections, text and order. Use
-**File > Save Set...** and **File > Open Set...**. Type the `.docgenset` extension
-yourself if you change the suggested name, as DocGen does not add it.
+A *set* holds your whole document: title, sections, text and order. **File > Save**
+writes to the current file, and asks for a name the first time. **File > Save As...**
+saves under another name. Keep the `.docgenset` extension, because DocGen uses it to
+recognise sets.
 
-If you have unsaved changes when you open another set, clear everything, quit or
-close the window, DocGen asks what to do:
+A `*` at the start of the window title means you have unsaved changes. If you then
+open another set, clear everything, export, quit or close the window, DocGen asks
+what to do:
 
 ![Prompt asking whether to save changes](images/save_prompt.png)
 
-- **Don't Save** discards the changes.
+- **Don't Save** continues without saving.
 - **Cancel** returns to your document.
 - **Save** saves first. Cancelling the file dialog also returns to your document.
 
 Exported Markdown and AsciiDoc files cannot be opened in DocGen, so keep the set
 if you want to make changes later.
 
+## Undo and shortcuts
+
+**Edit > Undo** takes back your last change, including added or removed sections and
+**Clear All**. DocGen remembers the last 50 steps and starts over when you open a set.
+
+![Edit menu](images/edit_menu.png)
+
+| Shortcut | Command |
+|---|---|
+| Ctrl+O | Open Set |
+| Ctrl+S | Save |
+| Ctrl+Shift+S | Save As |
+| Ctrl+E | Export Markdown |
+| Ctrl+Z | Undo |
+| Ctrl+Shift+Z | Redo |
+| Ctrl+Q | Quit |
+
 ## Good to know
 
 - **Text is copied when you add a file.** Later changes to the file do not reach
   the set. To update a section, remove it and add the file again.
-- **There is no undo.** Removing a section with **−** happens immediately.
 - **The preview shows the Markdown export**, in a style similar to GitHub's. Other
   programs may use different fonts and colours, and AsciiDoc export can look
   different, for example for boxes.

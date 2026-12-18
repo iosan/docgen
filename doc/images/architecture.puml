@@ -23,23 +23,27 @@ package "DocGen Application" {
         +show(): void
         +getWindow(): GtkWindow*
         +getDocumentTitle(): string
-        +openFile(filepath): void
+        +openFiles(filepaths): void
         -createMenuBar(): void
         -createUI(): void
         -updatePreview(): void
         -createPreview(): GtkWidget*
         -sendPreviewBody(): void
-        -saveSet(): bool
+        +save(): bool
+        +saveAs(): bool
+        +undo(): void
+        +redo(): void
         -loadSet(filepath): void
-        -addTextFile(filepath): void
+        -addTextFiles(filepaths): void
         -promptSaveIfNeeded(): bool
         -updateTitle(): void
         // Static menu callbacks
         {static} onAddSection(item, user_data)
-        {static} onSaveSet(item, user_data)
+        {static} onSave(item, user_data)
+        {static} onSaveAs(item, user_data)
         {static} onOpenSet(item, user_data)
-        {static} onCreateDoc(item, user_data)
-        {static} onCreateMarkdown(item, user_data)
+        {static} onExportAsciiDoc(item, user_data)
+        {static} onExportMarkdown(item, user_data)
         {static} onClearAll(item, user_data)
         {static} onQuit(item, user_data)
         {static} onAbout(item, user_data)
@@ -73,6 +77,8 @@ package "DocGen Application" {
         +getSectionAt(index): TextSection*
         +saveToFile(filepath, title): bool
         +loadFromFile(filepath): bool
+        +serialize(title): string
+        +deserialize(text): void
         +getSectionsInOrder(): vector<pair<string,string>>
         +generateAsciiDoc(title): string
         +generateMarkdown(title): string

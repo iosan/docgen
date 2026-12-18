@@ -61,8 +61,8 @@ out `main.cpp`, because no test runs it. Pull requests should keep coverage abov
 
 ## Check the window by hand
 
-The tests cover opening files, the save prompt and Clear All, but not the file
-dialogs, exporting or dragging. After changing `MainWindow`, check at least:
+The tests cover opening files, saving, undo, the save prompt and Clear All, but not
+the file dialogs, exporting or dragging. After changing `MainWindow`, check at least:
 
 1. Open `examples/example_set1.docgenset`, then quit. There is no save prompt.
 2. Open it again, change a headline and quit. The prompt appears, and **Cancel**
@@ -72,6 +72,8 @@ dialogs, exporting or dragging. After changing `MainWindow`, check at least:
    `examples/example_set1.md`.
 5. Run `./build/docgen examples/text1.txt` while DocGen is open. The file is added
    in the existing window.
+6. Drop files from a file manager on the section list, the order bar and the preview.
+7. Drag a section to the empty space at the end of the order bar, then undo it.
 
 ## Common changes
 

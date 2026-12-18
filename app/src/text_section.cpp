@@ -182,6 +182,7 @@ void TextSection::createUI(const std::string& default_header) {
     gtk_text_view_set_right_margin(GTK_TEXT_VIEW(text_view_), 4);
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(text_view_), 4);
     gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(text_view_), 4);
+    gtk_drag_dest_unset(text_view_);  // Let files be dropped on the list behind it
     gtk_container_add(GTK_CONTAINER(scrolled_window_), text_view_);
 
     gtk_box_pack_start(GTK_BOX(container_), scrolled_window_, FALSE, TRUE, 0);

@@ -5,8 +5,12 @@
 #include <string>
 #include <sstream>
 
+enum DragTarget { TARGET_SECTION = 0, TARGET_FILES = 1 };
+
+// Section buttons are dragged as the first target; files come from other programs
 static GtkTargetEntry target_list[] = {
-    { (gchar*)"GTK_LIST_BOX_ROW", GTK_TARGET_SAME_APP, 0 }
+    { (gchar*)"GTK_LIST_BOX_ROW", GTK_TARGET_SAME_APP, TARGET_SECTION },
+    { (gchar*)"text/uri-list", 0, TARGET_FILES }
 };
 
 // ----- .docgenset format helpers -----
@@ -64,7 +68,7 @@ SectionManager::SectionManager(GtkWidget* text_container, GtkWidget* order_box)
     
     // Make order box a drop target for gaps between elements
     gtk_drag_dest_set(order_box_, (GtkDestDefaults)(GTK_DEST_DEFAULT_MOTION | GTK_DEST_DEFAULT_DROP), 
-                      target_list, 1, GDK_ACTION_MOVE);
+                      target_list, 2, (GdkDragAction)(GDK_ACTION_MOVE | GDK_ACTION_COPY));
     g_signal_connect(order_box_, "drag-motion", G_CALLBACK(onOrderBoxDragMotion), this);
     g_signal_connect(order_box_, "drag-data-received", G_CALLBACK(onDragDataReceived), this);
     g_signal_connect(order_box_, "drag-leave", G_CALLBACK(onDragLeave), this);
@@ -175,7 +179,7 @@ void SectionManager::setupDragAndDrop(GtkWidget* order_button, int position) {
     gtk_drag_source_set(order_button, GDK_BUTTON1_MASK, target_list, 1, GDK_ACTION_MOVE);
     gtk_drag_dest_set(order_button, 
                       (GtkDestDefaults)(GTK_DEST_DEFAULT_ALL), 
-                      target_list, 1, GDK_ACTION_MOVE);
+                      target_list, 2, (GdkDragAction)(GDK_ACTION_MOVE | GDK_ACTION_COPY));
     
     g_signal_connect(order_button, "drag-begin", G_CALLBACK(onDragBegin), this);
     g_signal_connect(order_button, "drag-end", G_CALLBACK(onDragEnd), this);
@@ -520,6 +524,13 @@ bool SectionManager::saveToFile(const std::string& filepath, const std::string& 
     if (!file.is_open()) {
         return false;
     }
+    file << serialize(title);
+    file.close();
+    return !file.fail();
+}
+
+std::string SectionManager::serialize(const std::string& title) const {
+    std::ostringstream file;
     
     if (!title.empty()) {
         file << "[DOCUMENT_TITLE:" << singleLine(title) << "]\n";
@@ -582,8 +593,7 @@ bool SectionManager::saveToFile(const std::string& filepath, const std::string& 
     }
     
     g_list_free(text_children);
-    file.close();
-    return !file.fail();
+    return file.str();
 }
 
 bool SectionManager::loadFromFile(const std::string& filepath) {
@@ -591,6 +601,14 @@ bool SectionManager::loadFromFile(const std::string& filepath) {
     if (!file.is_open()) {
         return false;
     }
+    std::ostringstream text;
+    text << file.rdbuf();
+    deserialize(text.str());
+    return true;
+}
+
+void SectionManager::deserialize(const std::string& text) {
+    std::istringstream file(text);
     
     // Clear existing sections
     clearAll();
@@ -648,9 +666,7 @@ bool SectionManager::loadFromFile(const std::string& filepath) {
         }
     }
     
-    file.close();
     loaded_document_title_ = document_title;
-    return true;
 }
 
 void SectionManager::setMainSectionContent(const std::string& content) {
@@ -662,6 +678,42 @@ void SectionManager::setMainSectionContent(const std::string& content) {
 // ----- Content Change Callbacks -----
 void SectionManager::setOnContentChangedCallback(std::function<void()> callback) {
     on_content_changed_ = std::move(callback);
+}
+
+void SectionManager::setOnFilesDroppedCallback(std::function<void(std::vector<std::string>)> callback) {
+    on_files_dropped_ = std::move(callback);
+}
+
+void SectionManager::acceptFileDrops(GtkWidget* widget) {
+    gtk_drag_dest_set(widget, GTK_DEST_DEFAULT_ALL, &target_list[TARGET_FILES], 1, GDK_ACTION_COPY);
+    g_signal_connect(widget, "drag-data-received", G_CALLBACK(+[](GtkWidget*, GdkDragContext*, gint, gint,
+                     GtkSelectionData* selection_data, guint, guint, gpointer data) {
+        static_cast<SectionManager*>(data)->handleDroppedFiles(selection_data);
+    }), this);
+}
+
+void SectionManager::handleDroppedFiles(GtkSelectionData* selection_data) {
+    gchar** uris = gtk_selection_data_get_uris(selection_data);
+    if (!uris) return;
+    
+    struct Drop { SectionManager* manager; std::vector<std::string> paths; };
+    auto* drop = new Drop{this, {}};
+    for (gchar** uri = uris; *uri; ++uri) {
+        gchar* path = g_filename_from_uri(*uri, NULL, NULL);
+        if (path) drop->paths.push_back(path);
+        g_free(path);
+    }
+    g_strfreev(uris);
+    
+    // Opening files may show a dialog, so let the drag finish first
+    g_idle_add([](gpointer data) -> gboolean {
+        auto* drop = static_cast<Drop*>(data);
+        if (!drop->paths.empty() && drop->manager->on_files_dropped_) {
+            drop->manager->on_files_dropped_(drop->paths);
+        }
+        delete drop;
+        return G_SOURCE_REMOVE;
+    }, drop);
 }
 
 void SectionManager::notifyContentChanged() {
@@ -740,10 +792,11 @@ void SectionManager::onDragDataReceived(GtkWidget* widget, GdkDragContext* conte
     (void)widget;
     (void)x;
     (void)y;
-    (void)selection_data;
-    (void)info;
-    (void)user_data;
     
+    if (info == TARGET_FILES) {
+        static_cast<SectionManager*>(user_data)->handleDroppedFiles(selection_data);
+        return;  // GTK finishes the drag
+    }
     gtk_drag_finish(context, TRUE, FALSE, time);
 }
 
@@ -752,6 +805,12 @@ gboolean SectionManager::onDragMotion(GtkWidget* widget, GdkDragContext* context
     (void)y;
     
     SectionManager* manager = (SectionManager*)user_data;
+    
+    // Files from another program: copy, never move
+    if (!manager->dragged_widget_) {
+        gdk_drag_status(context, GDK_ACTION_COPY, time);
+        return TRUE;
+    }
     
     // Don't process on the dragged widget itself
     if (widget == manager->dragged_widget_) {
@@ -853,17 +912,22 @@ void SectionManager::onDragEnd(GtkWidget* widget, GdkDragContext* context, gpoin
 
 gboolean SectionManager::onOrderBoxDragMotion(GtkWidget* widget, GdkDragContext* context,
                                               gint x, gint y, guint time, gpointer user_data) {
-    (void)widget;
-    (void)x;
+    (void)y;
     
     SectionManager* manager = (SectionManager*)user_data;
     
+    // Files from another program: copy, never move
     if (!manager->dragged_widget_) {
-        gdk_drag_status(context, GDK_ACTION_MOVE, time);
+        gdk_drag_status(context, GDK_ACTION_COPY, time);
         return TRUE;
     }
     
-    // Get all children to find position based on y coordinate
+    // Child positions are relative to the parent window, x to this widget
+    GtkAllocation box_alloc;
+    gtk_widget_get_allocation(widget, &box_alloc);
+    x += box_alloc.x;
+    
+    // Get all children to find position based on x coordinate
     GList* children = gtk_container_get_children(GTK_CONTAINER(manager->order_box_));
     gint target_pos = 0;
     gboolean found = FALSE;
@@ -876,11 +940,17 @@ gboolean SectionManager::onOrderBoxDragMotion(GtkWidget* widget, GdkDragContext*
             continue;
         }
         
+        // The main section's button is hidden but still takes up a position
+        if (!gtk_widget_get_visible(child)) {
+            target_pos++;
+            continue;
+        }
+        
         GtkAllocation alloc;
         gtk_widget_get_allocation(child, &alloc);
         
-        // If y is in upper half, insert before this element
-        if (y < alloc.y + alloc.height / 2) {
+        // If x is in the left half, insert before this element
+        if (x < alloc.x + alloc.width / 2) {
             found = TRUE;
             break;
         }
