@@ -2,9 +2,12 @@
 #include "text_viewer.h"
 #include "text_section.h"
 #include "section_manager.h"
+#include "main_window.h"
+#include "markdown_html.h"
 #include <gtk/gtk.h>
 #include <fstream>
 #include <cstdio>
+#include <cstring>
 
 // Initialize GTK for testing
 class GtkTestEnvironment : public ::testing::Environment {
@@ -727,6 +730,149 @@ TEST_F(TextViewerTest, LoadFileWithUnicode) {
     EXPECT_TRUE(content.find("мир") != std::string::npos);
     
     std::remove("test_unicode.txt");
+}
+
+// Markdown Preview Tests
+TEST(MarkdownHtmlTest, RendersGitHubMarkdown) {
+    std::string html = markdownToHtml(
+        "# Title\n\n- **bold** [link](https://example.com)\n\n"
+        "| a | b |\n|---|---|\n| 1 | 2 |\n\n> quote\n\n```\n<tag>\n```\n");
+    for (const char* expected : {"<h1>Title</h1>", "<li>", "<strong>bold</strong>",
+                                 "<a href=\"https://example.com\">link</a>", "<table>",
+                                 "<blockquote>", "&lt;tag&gt;"}) {
+        EXPECT_NE(html.find(expected), std::string::npos) << expected;
+    }
+}
+
+// MainWindow Tests
+class MainWindowTest : public ::testing::Test {
+protected:
+    GtkApplication* app = nullptr;
+    MainWindow* window = nullptr;
+    int dialogs_answered = 0;
+    gint answer = GTK_RESPONSE_CANCEL;
+    guint timer = 0;
+    const std::string set_file = "test_window.docgenset";
+    const std::string text_file = "test_window.txt";
+    
+    void SetUp() override {
+        g_setenv("LIBGL_ALWAYS_SOFTWARE", "1", FALSE);
+        app = gtk_application_new("com.docgen.test", G_APPLICATION_NON_UNIQUE);
+        ASSERT_TRUE(g_application_register(G_APPLICATION(app), nullptr, nullptr));
+        window = new MainWindow(app);
+        
+        std::ofstream(set_file) << "[DOCUMENT_TITLE:Set Title]\n[SECTION:a.txt]\n[HEADLINE:One]\n"
+                                   "[LEVEL:1]\n[TYPE:quote]\nText\n[END_SECTION]\n";
+        std::ofstream(text_file) << "Some text";
+        
+        // Dialogs block until answered, so answer them from a timer
+        timer = g_timeout_add(20, [](gpointer data) -> gboolean {
+            auto* self = static_cast<MainWindowTest*>(data);
+            GList* toplevels = gtk_window_list_toplevels();
+            for (GList* l = toplevels; l; l = l->next) {
+                if (GTK_IS_MESSAGE_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
+                    self->dialogs_answered++;
+                    gtk_dialog_response(GTK_DIALOG(l->data), self->answer);
+                    break;
+                }
+            }
+            g_list_free(toplevels);
+            return G_SOURCE_CONTINUE;
+        }, this);
+    }
+    
+    void TearDown() override {
+        if (timer) g_source_remove(timer);
+        if (window) gtk_widget_destroy(GTK_WIDGET(window->getWindow()));
+        delete window;
+        g_clear_object(&app);
+        std::remove(set_file.c_str());
+        std::remove(text_file.c_str());
+    }
+    
+    std::string title() const { return gtk_window_get_title(window->getWindow()); }
+    
+    // True if the window would stay open
+    bool closeBlocked() {
+        gboolean handled = FALSE;
+        GdkEvent* event = gdk_event_new(GDK_DELETE);
+        g_signal_emit_by_name(window->getWindow(), "delete-event", event, &handled);
+        gdk_event_free(event);
+        return handled;
+    }
+    
+    struct MenuSearch { const char* label; GtkWidget* found; };
+    static void findMenuItem(GtkWidget* widget, gpointer data) {
+        auto* search = static_cast<MenuSearch*>(data);
+        if (GTK_IS_MENU_ITEM(widget)) {
+            const gchar* label = gtk_menu_item_get_label(GTK_MENU_ITEM(widget));
+            if (label && strcmp(label, search->label) == 0) search->found = widget;
+            GtkWidget* submenu = gtk_menu_item_get_submenu(GTK_MENU_ITEM(widget));
+            if (submenu) gtk_container_foreach(GTK_CONTAINER(submenu), findMenuItem, data);
+        } else if (GTK_IS_CONTAINER(widget)) {
+            gtk_container_foreach(GTK_CONTAINER(widget), findMenuItem, data);
+        }
+    }
+    void chooseMenuItem(const char* label) {
+        MenuSearch search{label, nullptr};
+        findMenuItem(GTK_WIDGET(window->getWindow()), &search);
+        ASSERT_NE(search.found, nullptr) << label;
+        gtk_menu_item_activate(GTK_MENU_ITEM(search.found));
+    }
+};
+
+TEST_F(MainWindowTest, OpenSetIsNotAnUnsavedChange) {
+    window->openFile(set_file);
+    EXPECT_EQ(window->getDocumentTitle(), "Set Title");
+    EXPECT_EQ(title(), "Doc Generator [test_window.docgenset]");
+    EXPECT_FALSE(window->hasUnsavedChanges());
+    EXPECT_FALSE(closeBlocked());
+    EXPECT_EQ(dialogs_answered, 0);
+}
+
+TEST_F(MainWindowTest, OpenTextFileAddsSection) {
+    window->openFile(text_file);
+    EXPECT_TRUE(window->hasUnsavedChanges());
+    EXPECT_EQ(title(), "Doc Generator");
+    EXPECT_EQ(dialogs_answered, 0);
+}
+
+TEST_F(MainWindowTest, OpenInvalidFilesShowsError) {
+    window->openFile("does_not_exist.txt");
+    window->openFile(".");
+    std::ofstream(text_file, std::ios::binary) << "\xff\xfe broken";
+    window->openFile(text_file);
+    EXPECT_EQ(dialogs_answered, 3);
+    EXPECT_FALSE(window->hasUnsavedChanges());
+}
+
+TEST_F(MainWindowTest, CancelKeepsUnsavedChanges) {
+    window->openFile(text_file);
+    
+    EXPECT_TRUE(closeBlocked());
+    window->openFile(set_file);
+    chooseMenuItem("Clear All");
+    
+    EXPECT_EQ(dialogs_answered, 3);
+    EXPECT_TRUE(window->hasUnsavedChanges());
+    EXPECT_EQ(window->getDocumentTitle(), "Default title");
+}
+
+TEST_F(MainWindowTest, DontSaveDiscardsChanges) {
+    answer = GTK_RESPONSE_NO;
+    window->openFile(text_file);
+    EXPECT_FALSE(closeBlocked());
+    
+    window->openFile(set_file);
+    EXPECT_EQ(window->getDocumentTitle(), "Set Title");
+    EXPECT_FALSE(window->hasUnsavedChanges());
+    
+    window->openFile(text_file);
+    chooseMenuItem("Clear All");
+    EXPECT_EQ(dialogs_answered, 3);
+    EXPECT_FALSE(window->hasUnsavedChanges());
+    EXPECT_EQ(title(), "Doc Generator");
+    EXPECT_EQ(window->getDocumentTitle(), "Default title");
 }
 
 // Main function with GTK environment setup

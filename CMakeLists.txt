@@ -49,12 +49,21 @@ add_custom_command(
     DEPENDS ${PROJECT_SOURCE_DIR}/resources/watermark_order.png
 )
 
+# Third-party Markdown parser (see lib/README.md)
+add_library(md4c STATIC
+    lib/md4c/md4c.c
+    lib/md4c/md4c-html.c
+    lib/md4c/entity.c
+)
+target_include_directories(md4c PUBLIC ${PROJECT_SOURCE_DIR}/lib/md4c)
+
 # Create a library for shared code
 add_library(text_viewer_lib
     app/src/text_viewer.cpp
     app/src/text_section.cpp
     app/src/section_manager.cpp
     app/src/main_window.cpp
+    app/src/markdown_html.cpp
     ${GRESOURCE_C}
 )
 
@@ -77,6 +86,7 @@ target_link_libraries(${PROJECT_NAME}
 
 # Link WebKit2 to the library
 target_link_libraries(text_viewer_lib
+    md4c
     ${GTK3_LIBRARIES}
     ${WEBKIT2_LIBRARIES}
 )
@@ -133,7 +143,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Coverage")
             COMMAND ${LCOV} --directory . --capture --output-file coverage.info --rc geninfo_unexecuted_blocks=0 --ignore-errors mismatch,inconsistent
             
             # Remove system headers and test files from coverage
-            COMMAND ${LCOV} --remove coverage.info '/usr/*' '*/tests/*' '*/_deps/*' --output-file coverage.info --rc geninfo_unexecuted_blocks=0 --ignore-errors inconsistent
+            COMMAND ${LCOV} --remove coverage.info '/usr/*' '*/tests/*' '*/_deps/*' '*/lib/md4c/*' --output-file coverage.info --rc geninfo_unexecuted_blocks=0 --ignore-errors inconsistent
             
             # Generate HTML report
             COMMAND ${GENHTML} coverage.info --output-directory ${CMAKE_BINARY_DIR}/coverage --ignore-errors unmapped,inconsistent

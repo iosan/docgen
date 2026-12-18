@@ -24,13 +24,32 @@ static void activate(GtkApplication* app, gpointer user_data) {
                           [](gpointer data) { delete static_cast<MainWindow*>(data); });
 }
 
+// Files given on the command line, also when DocGen is already running
+static void openFiles(GtkApplication* app, GFile** files, gint n_files, const gchar* hint, gpointer user_data) {
+    (void)hint;
+    activate(app, user_data);
+    
+    auto* main_window = static_cast<MainWindow*>(g_object_get_data(G_OBJECT(app), "main_window"));
+    for (gint i = 0; i < n_files; ++i) {
+        gchar* path = g_file_get_path(files[i]);
+        if (path) main_window->openFile(path);
+        g_free(path);
+    }
+}
+
 int main(int argc, char** argv) {
+    // The preview is a small static page, so software rendering is enough. It
+    // avoids MESA warnings on systems without a usable GPU driver (e.g. VMs).
+    // Set LIBGL_ALWAYS_SOFTWARE=0 to override.
+    g_setenv("LIBGL_ALWAYS_SOFTWARE", "1", FALSE);
+    
     // Register embedded resources
     GResource* resource = docgen_get_resource();
     g_resources_register(resource);
     
-    GtkApplication* app = gtk_application_new("com.docgen.textviewer", G_APPLICATION_DEFAULT_FLAGS);
+    GtkApplication* app = gtk_application_new("com.docgen.textviewer", G_APPLICATION_HANDLES_OPEN);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+    g_signal_connect(app, "open", G_CALLBACK(openFiles), NULL);
     
     int status = g_application_run(G_APPLICATION(app), argc, argv);
     g_object_unref(app);

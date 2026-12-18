@@ -24,6 +24,11 @@ public:
     void show();
     GtkWindow* getWindow() const;
     std::string getDocumentTitle() const;
+    bool hasUnsavedChanges() const { return has_unsaved_changes_; }
+
+    // ----- File Operations -----
+    // Opens a .docgenset file as the current set; adds any other file as a section
+    void openFile(const std::string& filepath);
 
 private:
     // ----- Window & Containers -----
@@ -35,12 +40,16 @@ private:
     TextViewer text_viewer_;
     GtkWidget* document_title_entry_;
     WebKitWebView* preview_web_view_;
+    std::string preview_body_;      // HTML the preview should show
+    std::string preview_base_uri_;  // Folder that relative image paths refer to
+    bool preview_loaded_ = false;   // Page is ready for in-place updates
 
     // ----- UI Creation Methods -----
     void createMenuBar();
     void createUI();
+    GtkWidget* createPreview();
     void updatePreview();
-    std::string convertAsciiDocToHTML(const std::string& asciidoc);
+    void sendPreviewBody();
 
     // ----- Menu Callbacks (static for GTK compatibility) -----
     static void onAddSection(GtkMenuItem* item, gpointer user_data);
@@ -56,6 +65,9 @@ private:
     bool promptSaveIfNeeded(); // False if the user cancelled
     bool saveSet(); // False if cancelled or failed
     void markChanged();
+    void loadSet(const std::string& filepath);
+    void addTextFile(const std::string& filepath);
+    void showError(const std::string& message);
     void updateTitle();
 
     // ----- State Tracking -----

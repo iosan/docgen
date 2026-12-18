@@ -1,7 +1,9 @@
 #include "main_window.h"
+#include "markdown_html.h"
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 
 MainWindow::MainWindow(GtkApplication* app)
     : window_(nullptr), main_vbox_(nullptr), section_manager_(nullptr),
@@ -10,11 +12,11 @@ MainWindow::MainWindow(GtkApplication* app)
     
     window_ = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window_), "Doc Generator");
-    gtk_window_set_default_size(GTK_WINDOW(window_), 800, 600);
+    gtk_window_set_default_size(GTK_WINDOW(window_), 1200, 750);
     
     // Set minimum window size
     GdkGeometry hints;
-    hints.min_width = 600;
+    hints.min_width = 800;
     hints.min_height = 400;
     gtk_window_set_geometry_hints(GTK_WINDOW(window_), NULL, &hints, GDK_HINT_MIN_SIZE);
 
@@ -205,9 +207,6 @@ void MainWindow::createUI() {
         "  padding: 4px; "
         "  font-family: monospace; "
         "  font-size: 0.85em; "
-        "}"
-        "#preview-frame textview { "
-        "  font-size: 0.3em; "
         "}";
     
     gtk_css_provider_load_from_data(css_provider, css_data, -1, NULL);
@@ -303,56 +302,15 @@ void MainWindow::createUI() {
     gtk_widget_set_margin_top(order_frame, 12);
     gtk_widget_set_margin_bottom(order_frame, 8);
     
-    // Create horizontal box to hold order frame and preview frame side by side
-    GtkWidget* order_preview_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_box_pack_start(GTK_BOX(order_preview_hbox), order_frame, TRUE, TRUE, 0);
+    // Left: section order and text sections. Right: preview. The divider is draggable.
+    GtkWidget* editor_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_pack_start(GTK_BOX(editor_vbox), order_frame, FALSE, FALSE, 0);
     
-    // Preview frame - square aspect ratio
-    GtkWidget* preview_frame = gtk_frame_new(NULL);
-    gtk_widget_set_name(preview_frame, "preview-frame");
-    GtkStyleContext* preview_frame_context = gtk_widget_get_style_context(preview_frame);
-    gtk_style_context_add_class(preview_frame_context, "order-frame");
-    
-    GtkWidget* preview_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    GtkWidget* preview_title = gtk_label_new("Preview");
-    PangoAttrList* preview_title_attrs = pango_attr_list_new();
-    pango_attr_list_insert(preview_title_attrs, pango_attr_weight_new(PANGO_WEIGHT_SEMIBOLD));
-    pango_attr_list_insert(preview_title_attrs, pango_attr_scale_new(0.9));
-    gtk_label_set_attributes(GTK_LABEL(preview_title), preview_title_attrs);
-    pango_attr_list_unref(preview_title_attrs);
-    gtk_widget_set_halign(preview_title, GTK_ALIGN_START);
-    gtk_widget_set_margin_start(preview_title, 12);
-    gtk_widget_set_margin_end(preview_title, 12);
-    gtk_widget_set_margin_top(preview_title, 8);
-    gtk_widget_set_margin_bottom(preview_title, 4);
-    gtk_box_pack_start(GTK_BOX(preview_vbox), preview_title, FALSE, FALSE, 0);
-    
-    // Preview scrolled window - calculate square size based on available height
-    GtkWidget* preview_scrolled = gtk_scrolled_window_new(NULL, NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(preview_scrolled),
-                                   GTK_POLICY_AUTOMATIC,
-                                   GTK_POLICY_AUTOMATIC);
-    // Set width equal to height (approx 140px for the content area + margins/title)
-    gtk_widget_set_size_request(preview_scrolled, 140, 140);
-    gtk_widget_set_margin_start(preview_scrolled, 12);
-    gtk_widget_set_margin_end(preview_scrolled, 12);
-    gtk_widget_set_margin_bottom(preview_scrolled, 8);
-    
-    // Preview web view for HTML rendering
-    preview_web_view_ = WEBKIT_WEB_VIEW(webkit_web_view_new());
-    webkit_web_view_set_editable(preview_web_view_, FALSE);
-    gtk_container_add(GTK_CONTAINER(preview_scrolled), GTK_WIDGET(preview_web_view_));
-    
-    gtk_box_pack_start(GTK_BOX(preview_vbox), preview_scrolled, TRUE, TRUE, 0);
-    gtk_container_add(GTK_CONTAINER(preview_frame), preview_vbox);
-    gtk_widget_set_margin_start(preview_frame, 6);
-    gtk_widget_set_margin_end(preview_frame, 12);
-    gtk_widget_set_margin_top(preview_frame, 12);
-    gtk_widget_set_margin_bottom(preview_frame, 8);
-    gtk_widget_set_size_request(preview_frame, 300, -1);
-    
-    gtk_box_pack_start(GTK_BOX(order_preview_hbox), preview_frame, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(main_vbox_), order_preview_hbox, FALSE, FALSE, 0);
+    GtkWidget* paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_paned_pack1(GTK_PANED(paned), editor_vbox, TRUE, FALSE);
+    gtk_paned_pack2(GTK_PANED(paned), createPreview(), TRUE, FALSE);
+    gtk_paned_set_position(GTK_PANED(paned), 660);
+    gtk_box_pack_start(GTK_BOX(main_vbox_), paned, TRUE, TRUE, 0);
     
     // Connect signal to update preview when document title changes
     g_signal_connect(document_title_entry_, "changed", G_CALLBACK(+[](GtkEntry*, gpointer data) {
@@ -398,9 +356,9 @@ void MainWindow::createUI() {
     
     gtk_container_add(GTK_CONTAINER(text_sections_frame), sections_vbox);
     gtk_widget_set_margin_start(text_sections_frame, 12);
-    gtk_widget_set_margin_end(text_sections_frame, 12);
+    gtk_widget_set_margin_end(text_sections_frame, 6);
     gtk_widget_set_margin_bottom(text_sections_frame, 12);
-    gtk_box_pack_start(GTK_BOX(main_vbox_), text_sections_frame, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(editor_vbox), text_sections_frame, TRUE, TRUE, 0);
 
     // Create section manager
     section_manager_ = std::make_unique<SectionManager>(text_container, order_box);
@@ -409,6 +367,61 @@ void MainWindow::createUI() {
     section_manager_->setOnContentChangedCallback([this]() {
         markChanged();
     });
+}
+
+GtkWidget* MainWindow::createPreview() {
+    GtkWidget* frame = gtk_frame_new(NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(frame), "order-frame");
+    gtk_widget_set_margin_start(frame, 6);
+    gtk_widget_set_margin_end(frame, 12);
+    gtk_widget_set_margin_top(frame, 12);
+    gtk_widget_set_margin_bottom(frame, 12);
+    gtk_widget_set_size_request(frame, 250, -1);
+    
+    GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_container_add(GTK_CONTAINER(frame), vbox);
+    
+    GtkWidget* title = gtk_label_new("Preview");
+    PangoAttrList* attrs = pango_attr_list_new();
+    pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_SEMIBOLD));
+    pango_attr_list_insert(attrs, pango_attr_scale_new(0.9));
+    gtk_label_set_attributes(GTK_LABEL(title), attrs);
+    pango_attr_list_unref(attrs);
+    gtk_widget_set_halign(title, GTK_ALIGN_START);
+    gtk_widget_set_margin_start(title, 12);
+    gtk_widget_set_margin_top(title, 8);
+    gtk_widget_set_margin_bottom(title, 4);
+    gtk_box_pack_start(GTK_BOX(vbox), title, FALSE, FALSE, 0);
+    
+    preview_web_view_ = WEBKIT_WEB_VIEW(webkit_web_view_new());
+    // Never run scripts from imported text; sendPreviewBody() still can
+    webkit_settings_set_enable_javascript_markup(webkit_web_view_get_settings(preview_web_view_), FALSE);
+    gtk_box_pack_start(GTK_BOX(vbox), GTK_WIDGET(preview_web_view_), TRUE, TRUE, 0);
+    
+    g_signal_connect(preview_web_view_, "load-changed",
+                     G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, gpointer data) {
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (event == WEBKIT_LOAD_FINISHED && !window->preview_loaded_) {
+            window->preview_loaded_ = true;
+            window->sendPreviewBody();  // It may have changed while loading
+        }
+    }), this);
+    
+    // Stay on the preview page when a link is clicked
+    g_signal_connect(preview_web_view_, "decide-policy",
+                     G_CALLBACK(+[](WebKitWebView*, WebKitPolicyDecision* decision,
+                                    WebKitPolicyDecisionType type, gpointer data) -> gboolean {
+        if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE || !static_cast<MainWindow*>(data)->preview_loaded_) {
+            return FALSE;
+        }
+        webkit_policy_decision_ignore(decision);
+        return TRUE;
+    }), this);
+    
+    // Loaded once; a file:// address lets it show local images
+    webkit_web_view_load_html(preview_web_view_, previewPage().c_str(), "file:///");
+    
+    return frame;
 }
 
 void MainWindow::show() {
@@ -435,25 +448,7 @@ void MainWindow::onAddSection(GtkMenuItem* item, gpointer user_data) {
 
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
         char* filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        char* basename = g_path_get_basename(filename);
-
-        try {
-            std::string content = window->text_viewer_.loadFile(filename);
-            std::string header = basename;
-            window->section_manager_->addSection(header, content);
-        } catch (const std::exception& e) {
-            std::cerr << "Error: " << e.what() << std::endl;
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_CLOSE,
-                                                             "Error loading file: %s",
-                                                             e.what());
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
-        }
-
-        g_free(basename);
+        window->addTextFile(filename);
         g_free(filename);
     }
 
@@ -725,6 +720,7 @@ bool MainWindow::saveSet() {
         current_set_file_ = filename;
         has_unsaved_changes_ = false;
         updateTitle();
+        updatePreview();  // Relative image paths depend on the set's folder
     } else {
         GtkWidget* error_dialog = gtk_message_dialog_new(getWindow(),
                                                          GTK_DIALOG_DESTROY_WITH_PARENT,
@@ -757,29 +753,64 @@ void MainWindow::onOpenSet(GtkMenuItem* item, gpointer user_data) {
     
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
         gchar* filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        
-        if (window->section_manager_->loadFromFile(filename)) {
-            window->current_set_file_ = filename;
-            window->updateTitle();
-            // Load document title from the loaded file (empty if it has none)
-            std::string doc_title = window->section_manager_->getLoadedDocumentTitle();
-            gtk_entry_set_text(GTK_ENTRY(window->document_title_entry_), doc_title.c_str());
-            // Loading fires change callbacks, so reset this last
-            window->has_unsaved_changes_ = false;
-            window->updatePreview();
-        } else {
-            GtkWidget* error_dialog = gtk_message_dialog_new(window->getWindow(),
-                                                             GTK_DIALOG_DESTROY_WITH_PARENT,
-                                                             GTK_MESSAGE_ERROR,
-                                                             GTK_BUTTONS_OK,
-                                                             "Failed to load section set from file.");
-            gtk_dialog_run(GTK_DIALOG(error_dialog));
-            gtk_widget_destroy(error_dialog);
-        }
-        
+        window->loadSet(filename);
         g_free(filename);
     }
     
+    gtk_widget_destroy(dialog);
+}
+
+void MainWindow::openFile(const std::string& filepath) {
+    const std::string extension = ".docgenset";
+    bool is_set = filepath.size() >= extension.size() &&
+                  filepath.compare(filepath.size() - extension.size(), extension.size(), extension) == 0;
+    
+    if (!g_file_test(filepath.c_str(), G_FILE_TEST_IS_REGULAR)) {
+        showError("Not a file, or it does not exist: " + filepath);
+    } else if (!is_set) {
+        addTextFile(filepath);
+    } else if (promptSaveIfNeeded()) {
+        loadSet(filepath);
+    }
+}
+
+void MainWindow::loadSet(const std::string& filepath) {
+    if (!section_manager_->loadFromFile(filepath)) {
+        showError("Failed to load section set from file.");
+        return;
+    }
+    current_set_file_ = filepath;
+    updateTitle();
+    // Load document title from the loaded file (empty if it has none)
+    gtk_entry_set_text(GTK_ENTRY(document_title_entry_), section_manager_->getLoadedDocumentTitle().c_str());
+    // Loading fires change callbacks, so reset this last
+    has_unsaved_changes_ = false;
+    updatePreview();
+}
+
+void MainWindow::addTextFile(const std::string& filepath) {
+    try {
+        std::string content = text_viewer_.loadFile(filepath);
+        // GTK text views only accept UTF-8 and would show nothing otherwise
+        if (!g_utf8_validate(content.data(), content.size(), NULL)) {
+            throw std::runtime_error("Not a UTF-8 text file: " + filepath);
+        }
+        gchar* basename = g_path_get_basename(filepath.c_str());
+        section_manager_->addSection(basename, content);
+        g_free(basename);
+    } catch (const std::exception& e) {
+        showError(std::string("Error loading file: ") + e.what());
+    }
+}
+
+void MainWindow::showError(const std::string& message) {
+    std::cerr << message << std::endl;
+    GtkWidget* dialog = gtk_message_dialog_new(getWindow(),
+                                               GTK_DIALOG_DESTROY_WITH_PARENT,
+                                               GTK_MESSAGE_ERROR,
+                                               GTK_BUTTONS_CLOSE,
+                                               "%s", message.c_str());
+    gtk_dialog_run(GTK_DIALOG(dialog));
     gtk_widget_destroy(dialog);
 }
 
@@ -815,114 +846,6 @@ bool MainWindow::promptSaveIfNeeded() {
     }
 }
 
-std::string MainWindow::convertAsciiDocToHTML(const std::string& markdown) {
-    std::string html = R"(
-<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<style>
-html, body { margin: 0; padding: 0; overflow-x: hidden; }
-body { font-family: sans-serif; padding: 10px; line-height: 1.6; transform: scale(0.2); transform-origin: top left; width: 460%; max-width: 460%; word-wrap: break-word; overflow-wrap: break-word; box-sizing: border-box; }
-h1 { font-size: 2em; margin-top: 0; }
-h2 { font-size: 1.5em; margin-top: 1em; }
-h3 { font-size: 1.25em; margin-top: 0.8em; }
-h4 { font-size: 1.1em; margin-top: 0.6em; }
-blockquote { border-left: 4px solid #ddd; padding-left: 15px; color: #666; margin: 1em 0; word-wrap: break-word; }
-pre { background: #f5f5f5; border: 1px solid #ddd; padding: 10px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word; max-width: 100%; }
-code { background: #f0f0f0; padding: 2px 4px; border-radius: 3px; }
-</style>
-</head>
-<body>
-)";
-    
-    std::istringstream stream(markdown);
-    std::string line;
-    bool in_quote = false;
-    bool in_code = false;
-    bool in_paragraph = false;
-    
-    while (std::getline(stream, line)) {
-        // Code block
-        if (line.substr(0, 3) == "```") {
-            if (!in_code) {
-                if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-                html += "<pre><code>";
-                in_code = true;
-            } else {
-                html += "</code></pre>\n";
-                in_code = false;
-            }
-            continue;
-        }
-        
-        if (in_code) {
-            html += line + "\n";
-            continue;
-        }
-        
-        // Document title (# Title)
-        if (line.substr(0, 2) == "# ") {
-            if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-            html += "<h1>" + line.substr(2) + "</h1>\n";
-        }
-        // Level 1 heading (## Heading)
-        else if (line.substr(0, 3) == "## ") {
-            if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-            html += "<h2>" + line.substr(3) + "</h2>\n";
-        }
-        // Level 2 heading (### Heading)
-        else if (line.substr(0, 4) == "### ") {
-            if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-            html += "<h3>" + line.substr(4) + "</h3>\n";
-        }
-        // Level 3 heading (#### Heading)
-        else if (line.substr(0, 5) == "#### ") {
-            if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-            html += "<h4>" + line.substr(5) + "</h4>\n";
-        }
-        // Blockquote (> text)
-        else if (line.substr(0, 2) == "> ") {
-            if (!in_quote) {
-                if (in_paragraph) { html += "</p>\n"; in_paragraph = false; }
-                html += "<blockquote>";
-                in_quote = true;
-            }
-            html += line.substr(2) + "<br>\n";
-        }
-        // Empty line
-        else if (line.empty()) {
-            if (in_quote) {
-                html += "</blockquote>\n";
-                in_quote = false;
-            }
-            if (in_paragraph) {
-                html += "</p>\n";
-                in_paragraph = false;
-            }
-        }
-        // Normal text
-        else {
-            if (in_quote) {
-                html += "</blockquote>\n";
-                in_quote = false;
-            }
-            if (!in_paragraph) {
-                html += "<p>";
-                in_paragraph = true;
-            }
-            html += line + " ";
-        }
-    }
-    
-    if (in_paragraph) html += "</p>\n";
-    if (in_quote) html += "</blockquote>\n";
-    if (in_code) html += "</code></pre>\n";
-    
-    html += "</body></html>";
-    return html;
-}
-
 void MainWindow::markChanged() {
     has_unsaved_changes_ = true;
     updatePreview();
@@ -933,14 +856,35 @@ void MainWindow::updatePreview() {
         return;
     }
     
-    // Generate Markdown content
-    std::string markdown_content = section_manager_->generateMarkdown(getDocumentTitle());
+    // Show exactly what "Create Markdown" would export
+    std::string body = markdownToHtml(section_manager_->generateMarkdown(getDocumentTitle()));
     
-    // Convert to HTML for rendering
-    std::string html_content = convertAsciiDocToHTML(markdown_content);
+    // Relative image paths refer to the folder of the set
+    std::string base_uri = "file:///";
+    if (!current_set_file_.empty()) {
+        gchar* folder = g_path_get_dirname(current_set_file_.c_str());
+        gchar* uri = g_filename_to_uri(folder, NULL, NULL);
+        if (uri) base_uri = std::string(uri) + "/";
+        g_free(uri);
+        g_free(folder);
+    }
     
-    // Load HTML content into WebView
-    webkit_web_view_load_html(preview_web_view_, html_content.c_str(), nullptr);
+    if (body != preview_body_ || base_uri != preview_base_uri_) {
+        preview_body_ = body;
+        preview_base_uri_ = base_uri;
+        if (preview_loaded_) sendPreviewBody();  // Otherwise sent once loaded
+    }
+}
+
+// Replaces the content in place, which keeps the scroll position
+void MainWindow::sendPreviewBody() {
+    GVariantBuilder arguments;
+    g_variant_builder_init(&arguments, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&arguments, "{sv}", "base", g_variant_new_string(preview_base_uri_.c_str()));
+    g_variant_builder_add(&arguments, "{sv}", "html", g_variant_new_string(preview_body_.c_str()));
+    webkit_web_view_call_async_javascript_function(preview_web_view_,
+        "document.querySelector('base').href = base; document.body.innerHTML = html;", -1,
+        g_variant_builder_end(&arguments), NULL, NULL, NULL, NULL, NULL);
 }
 
 GtkWindow* MainWindow::getWindow() const {
