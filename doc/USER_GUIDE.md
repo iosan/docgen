@@ -42,12 +42,13 @@ To see a finished document, choose **File > Open Set...** and open
 | | Area | What it does |
 |---|---|---|
 | 1 | Menu bar | All commands. **+** adds files; the trash can clears everything. |
-| 2 | Section Order | One button per section. Drag to reorder, and pick the section type. |
-| 3 | Main Document Title | The title at the top of the exported document. |
+| 2 | Document title | The title at the top of the exported document. |
+| 3 | Outline | Your sections in order, indented by level. Quotes and boxes are marked. |
 | 4 | Preview | How the exported Markdown file will look. Drag its left edge to resize it. |
-| 5 | File name and **−** | The file the section came from. **−** removes the section. |
-| 6 | Headline | The section's headline and its level: I, II or III. |
-| 7 | Section text | The imported text (read-only). |
+| 5 | Section settings | Headline, level and type of the selected section, and **Remove**. |
+
+Click a section in the outline to change its settings and to see it in the preview.
+Point at it to see which file it came from.
 
 ## Create a document
 
@@ -61,15 +62,16 @@ to add more. Files must be plain text in UTF-8.
 
 ### 2. Set the title and headlines
 
-Enter a title under **Main Document Title**. If you leave it empty, the export
+Enter a title in the **Document title** field. If you leave it empty, the export
 uses "Default title".
 
 DocGen suggests a headline from each file name: `my_first-chapter.txt` becomes "My
 first chapter". If a file starts with `#`, the headline stays empty, because the
 text already brings its own Markdown heading.
 
-Change the headlines as you like and choose a level for each. The document title is the top
-heading, so section headlines start one level below it:
+To change a headline or its level, select the section and use the settings at the
+bottom. The document title is the top heading, so section headlines start one level
+below it:
 
 | Level | Markdown | AsciiDoc |
 |---|---|---|
@@ -78,19 +80,18 @@ heading, so section headlines start one level below it:
 | II | `### Headline` | `=== Headline` |
 | III | `#### Headline` | `==== Headline` |
 
-If a section has no headline, Markdown export leaves the heading out. AsciiDoc
-export writes the file name as a line of normal text instead.
+A section without a headline has no heading in the export. The outline shows its file
+name in italics instead.
 
 ### 3. Put the sections in order
 
-Drag the buttons under **Section Order**, dropping one onto the left or right
-half of another, or into the empty space at the end. The section you are dragging
-is faded.
+Drag sections in the outline. A blue line shows where the section will go.
 
-![Dragging a section to the front](images/section_order_drag.png)
+![Dragging a section below another one](images/outline_drag.png)
 
-Each section moves on its own: moving a level I section does not move the level
-II sections that follow it.
+A section takes its subsections along. These are the sections directly below it that
+are indented further. You can also move the selected section with **Alt+Up** and
+**Alt+Down**.
 
 ### 4. Export
 
@@ -103,7 +104,7 @@ To get HTML, PDF or Word, convert the exported file with a tool such as
 
 ## Section types
 
-The type is set on the section's button under **Section Order**.
+Select a section and choose its **Type** at the bottom of the window.
 
 | Type | Use it for | Markdown | AsciiDoc |
 |---|---|---|---|
@@ -150,6 +151,10 @@ if you want to make changes later.
 | Ctrl+Z | Undo |
 | Ctrl+Shift+Z | Redo |
 | Ctrl+Q | Quit |
+| Alt+Up, Alt+Down | Move the selected section |
+| Delete | Remove the selected section |
+
+The last two work while the outline is active, so click a section first.
 
 ## Good to know
 

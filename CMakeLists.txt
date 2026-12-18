@@ -31,24 +31,6 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK3 REQUIRED gtk+-3.0)
 pkg_check_modules(WEBKIT2 REQUIRED webkit2gtk-4.1)
 
-# Generate GResource
-find_program(GLIB_COMPILE_RESOURCES NAMES glib-compile-resources REQUIRED)
-set(GRESOURCE_XML ${PROJECT_SOURCE_DIR}/resources/docgen.gresource.xml)
-set(GRESOURCE_C ${CMAKE_CURRENT_BINARY_DIR}/resources.c)
-
-add_custom_command(
-    OUTPUT ${GRESOURCE_C}
-    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/resources
-    COMMAND ${GLIB_COMPILE_RESOURCES}
-    ARGS
-        --target=${GRESOURCE_C}
-        --generate-source
-        ${GRESOURCE_XML}
-    VERBATIM
-    MAIN_DEPENDENCY ${GRESOURCE_XML}
-    DEPENDS ${PROJECT_SOURCE_DIR}/resources/watermark_order.png
-)
-
 # Third-party Markdown parser (see lib/README.md)
 add_library(md4c STATIC
     lib/md4c/md4c.c
@@ -60,11 +42,10 @@ target_include_directories(md4c PUBLIC ${PROJECT_SOURCE_DIR}/lib/md4c)
 # Create a library for shared code
 add_library(text_viewer_lib
     app/src/text_viewer.cpp
-    app/src/text_section.cpp
-    app/src/section_manager.cpp
+    app/src/document.cpp
+    app/src/outline_view.cpp
     app/src/main_window.cpp
     app/src/markdown_html.cpp
-    ${GRESOURCE_C}
 )
 
 # Add executable

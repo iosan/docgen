@@ -21,6 +21,7 @@ std::string previewPage() {
 <base href="file:///">
 <style>
 body { font-family: sans-serif; font-size: 14px; line-height: 1.5; color: #1f2328; background: #fff; margin: 0; padding: 16px; overflow-wrap: break-word; }
+body > * { scroll-margin-top: 16px; }
 body > :first-child { margin-top: 0; }
 h1, h2, h3, h4, h5, h6 { margin: 24px 0 16px; font-weight: 600; line-height: 1.25; }
 h1 { font-size: 2em; padding-bottom: .3em; border-bottom: 1px solid #d1d9e0; }

@@ -5,6 +5,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- An outline shows all sections indented by level. Dragging a section takes its
+  subsections along, and selecting one scrolls the preview to it.
+- Alt+Up and Alt+Down move the selected section, Delete removes it.
+- A `Makefile` with commands to build, run, test and measure coverage.
 - Undo and Redo, including for Clear All.
 - Keyboard shortcuts for opening, saving, exporting, undo and quitting.
 - Add several files at once, or drop them anywhere in the window.
@@ -18,11 +22,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - User guide, file format reference and development guide in `doc/`.
 
 ### Changed
+- The outline replaces the section order bar and the section cards. Headline, level
+  and type of the selected section are set at the bottom of the window.
+- AsciiDoc export leaves out the heading of sections without a headline, like
+  Markdown export, instead of writing the file name.
 - Save writes to the current file without asking; Save As picks another one.
 - Exports moved to the File menu and no longer require saving the set first.
 - The preview shows how the exported Markdown file will look, including lists,
   tables, links and images. It is larger, resizable and keeps its scroll position.
-- The window is larger by default, with the preview to the right of the sections.
+- The window is larger by default.
 - `.docgenset`: content lines reading `[END_SECTION]` are saved with a leading
   backslash. Existing files still load, but older versions of DocGen will show
   the extra backslash.
@@ -34,7 +42,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   added as an empty section.
 
 ### Fixed
-- Dragging a section to the empty part of the order bar puts it in the right place.
 - Scripts in imported text no longer run in the preview.
 - Saving as part of an export no longer drops the document title, or overwrites a
   different set without asking.

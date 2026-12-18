@@ -1,7 +1,12 @@
 # DocGen Architecture Documentation
 
 ## Overview
-DocGen is a GTK3-based document management application with a clean, object-oriented design following modern C++ best practices. It provides section management with customizable headlines and levels, drag-and-drop reordering, set persistence with metadata, individual section deletion, and AsciiDoc/Markdown export with proper heading hierarchy and live HTML preview.
+DocGen is a GTK3 application that combines text files into one document. Users
+arrange sections in an outline, see the Markdown export in a live preview, save their
+work as a `.docgenset` file, and export to Markdown or AsciiDoc.
+
+The document is kept apart from the user interface: `Document` knows nothing about
+GTK, and the widgets only show it.
 
 ## Visual UML Diagram
 
@@ -11,68 +16,60 @@ See `doc/images/architecture.puml` for the latest PlantUML diagram. Render it wi
 
 ## Class Structure & Relationships
 
+### Document
+- Holds the title and the ordered list of `Section` values (name, headline, level,
+  type and text)
+- Moves sections together with their subsections
+- Reads and writes the `.docgenset` format, and exports to Markdown and AsciiDoc
+
 ### MainWindow
-- Manages the GTK application window and menu system
-- Contains a `SectionManager` and a `TextViewer`
-- Handles document title, preview (WebKitWebView), and menu actions
-- Coordinates save/load, export, and UI updates
+- Owns the `Document` and is the only class that changes it
+- Creates the window, menus, section settings and preview
+- Handles files, undo, and unsaved changes
 
-### SectionManager
-- Manages a vector of `TextSection` objects
-- Handles drag-and-drop reordering, set persistence, and document generation
-- Notifies MainWindow of content changes
+### OutlineView
+- Shows the sections as an indented list
+- Reports selecting, dragging and keyboard commands to `MainWindow` through callbacks
 
-### TextSection
-- Represents an individual section with header, headline, content, and type
-- Manages its own GTK widgets and UI logic
-- Notifies SectionManager on changes (headline, type, etc.)
+### markdown_html
+- Converts Markdown to HTML with MD4C and provides the preview page
 
 ### TextViewer
 - Utility class for file I/O and existence checking
 
-### Relationships
-- `main` creates `MainWindow`
-- `MainWindow` contains `SectionManager` and `TextViewer`
-- `SectionManager` manages multiple `TextSection` objects
-- `TextSection` notifies `SectionManager` on changes
-- All UI classes use GTK3 widgets; preview uses WebKit2GTK
-
 ## How It Works at Runtime
-
-### Where the data lives
-There is no separate document model: the GTK widgets hold the data. Each
-`TextSection` keeps its headline, level, type and text in its own widgets. The
-section order is the order of the widgets in the window, so `sections_` in
-`SectionManager` stays in the order sections were added.
 
 ### What happens on a change
 
 ```mermaid
 flowchart LR
-    A[Edit headline, level or type] --> N[SectionManager notifies]
-    B[Add, delete or reorder] --> N
-    N --> M[MainWindow::markChanged]
-    T[Edit document title] --> M
-    M --> D[Mark set as unsaved]
-    M --> P[generateMarkdown]
+    U[User edits] --> M[MainWindow changes Document]
+    M --> C[markChanged: keep undo step]
+    C --> R[refresh]
+    R --> O[Outline]
+    R --> S[Title and section settings]
+    R --> P[toMarkdown]
     P --> H[markdownToHtml]
-    H --> W[Show in preview]
+    H --> W[Preview]
 ```
 
-Changes that belong together, such as adding several files, set `updating_` so that
-they count as one.
+`refresh()` fills the whole window from the document. It sets `updating_` meanwhile,
+so that filling a field does not count as an edit.
 
 ### Undo and unsaved changes
-`SectionManager::serialize()` returns the document as `.docgenset` text.
-`markChanged()` compares it with the previous state and keeps the old one for undo.
-Undo loads that text again. The set counts as unsaved while the current state
-differs from the last saved one, so undoing every change clears the mark.
+`Document::serialize()` returns the document as `.docgenset` text. `markChanged()`
+compares it with the previous state and keeps the old one for undo, which parses that
+text again. The set counts as unsaved while the current state differs from the last
+saved one, so undoing every change clears the mark.
 
 ### Preview
 The preview renders the same text that Markdown export writes. `markdownToHtml()`
 converts it with the MD4C library in `lib/md4c/`. The page is loaded once, and each
 change replaces its content, which keeps the scroll position. Scripts in section
 text are blocked by the web view's settings and by the page's content policy.
+
+To scroll to a section, `scrollPreviewTo()` renders everything before it and counts the
+resulting elements. The export needs no extra markers this way.
 
 ### Saving
 `MainWindow::save()` writes to the current file, or calls `saveAs()` if there is
@@ -93,14 +90,14 @@ current set and adds any other file as a section. Dropped files take the same pa
 docgen/
 ├── app/include/
 │   ├── main_window.h       # MainWindow class interface
-│   ├── text_section.h      # TextSection class interface
-│   ├── section_manager.h   # SectionManager class interface
+│   ├── document.h          # Document and Section
+│   ├── outline_view.h      # OutlineView class interface
 │   ├── text_viewer.h       # TextViewer class interface
 │   └── markdown_html.h     # Markdown rendering for the preview
 ├── app/src/
 │   ├── main_window.cpp     # MainWindow implementation
-│   ├── text_section.cpp    # TextSection implementation
-│   ├── section_manager.cpp # SectionManager implementation
+│   ├── document.cpp        # Outline moves, file format, export
+│   ├── outline_view.cpp    # OutlineView implementation
 │   ├── text_viewer.cpp     # TextViewer implementation
 │   └── markdown_html.cpp   # Markdown rendering and preview style
 ├── lib/md4c/               # Third-party Markdown parser

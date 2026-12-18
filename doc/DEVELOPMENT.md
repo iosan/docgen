@@ -10,49 +10,46 @@ How to build, test and change DocGen. For the code structure, see
 - Git and network access for the first configure, which downloads GoogleTest
 - Optional: `lcov` for coverage, `xvfb` for testing without a display
 
-On Ubuntu, this script installs everything except Git and `xvfb`:
+On Ubuntu, this installs everything except Git and `xvfb`:
 
 ```bash
-./resources/install_deps.sh
+make install-deps
 ```
 
 ## Build and run
 
 ```bash
-cmake -S . -B build
-cmake --build build -j
-./build/docgen
+make        # build
+make run    # build and start; add ARGS="file.txt" to open files
 ```
 
-This is an optimised Release build. For debugging, add `-DCMAKE_BUILD_TYPE=Debug`
-to the first command.
+`make help` lists all commands. The `Makefile` only calls CMake, so you can also use
+CMake directly. For a debug build in its own folder:
+
+```bash
+cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/debug -j
+```
 
 ## Test
 
-The tests create real GTK widgets, so they need a display:
-
 ```bash
-ctest --test-dir build --output-on-failure
+make test
 ```
 
-On a server or in a container, use a virtual display:
-
-```bash
-xvfb-run -a ctest --test-dir build --output-on-failure
-```
+The tests open real windows. Without a display, such as on a server or in a
+container, `make test` uses a virtual one, which needs `xvfb`.
 
 To run some of the tests, filter by name:
 
 ```bash
-./build/tests --gtest_filter='SectionManagerTest.SaveAndLoad*'
+./build/tests --gtest_filter='DocumentTest.*'
 ```
 
 ## Measure coverage
 
 ```bash
-cmake -S . -B build/cov -DCMAKE_BUILD_TYPE=Coverage
-cmake --build build/cov -j
-cmake --build build/cov --target coverage
+make coverage
 ```
 
 Open `build/cov/coverage/index.html` for the report. The total leaves
@@ -61,19 +58,20 @@ out `main.cpp`, because no test runs it. Pull requests should keep coverage abov
 
 ## Check the window by hand
 
-The tests cover opening files, saving, undo, the save prompt and Clear All, but not
-the file dialogs, exporting or dragging. After changing `MainWindow`, check at least:
+The tests cover the document, the outline, the section settings, saving, exporting
+and undo, but not dragging. After changing the window, check at least:
 
 1. Open `examples/example_set1.docgenset`, then quit. There is no save prompt.
 2. Open it again, change a headline and quit. The prompt appears, and **Cancel**
    keeps the window open.
-3. Choose **Save** in the prompt, then cancel the file dialog. The change is kept.
+3. Start with an empty window, add a file and quit. Choose **Save**, then cancel the
+   file dialog. The window stays open.
 4. Export to Markdown. Without changes, the result matches
    `examples/example_set1.md`.
 5. Run `./build/docgen examples/text1.txt` while DocGen is open. The file is added
    in the existing window.
-6. Drop files from a file manager on the section list, the order bar and the preview.
-7. Drag a section to the empty space at the end of the order bar, then undo it.
+6. Drop files from a file manager on the outline and on the preview.
+7. Drag a section with subsections to the end of the outline, then undo it.
 
 ## Common changes
 
@@ -82,15 +80,16 @@ the file dialogs, exporting or dragging. After changing `MainWindow`, check at l
 | Menus, dialogs, unsaved-change handling | [`main_window.cpp`](../app/src/main_window.cpp) |
 | Preview style and Markdown rendering | [`markdown_html.cpp`](../app/src/markdown_html.cpp) |
 | Preview updates | `updatePreview()` in `main_window.cpp` |
-| Export output | `generateMarkdown()` and `generateAsciiDoc()` in [`section_manager.cpp`](../app/src/section_manager.cpp) |
-| File format | `saveToFile()` and `loadFromFile()` in `section_manager.cpp`, plus [FILE_FORMAT.md](FILE_FORMAT.md) |
-| A section's controls | [`text_section.cpp`](../app/src/text_section.cpp) |
+| Export output | `toMarkdown()` and `toAsciiDoc()` in [`document.cpp`](../app/src/document.cpp) |
+| File format | `serialize()` and `parse()` in `document.cpp`, plus [FILE_FORMAT.md](FILE_FORMAT.md) |
+| Outline, dragging, outline keys | [`outline_view.cpp`](../app/src/outline_view.cpp) |
+| Section settings | `createSectionBar()` in `main_window.cpp` |
 
-To add a section type, update the radio buttons and the type getter and setter in
-`text_section.cpp`, then both export functions.
+To add a section type, add it to `createSectionBar()`, `parse()` and both export
+functions.
 
-Anything that changes the document must call `notifyContentChanged()`. That marks
-the set as unsaved and refreshes the preview.
+Code that changes the document must call `markChanged()` in `MainWindow`. That adds
+an undo step and updates the window.
 
 ## Submit a change
 

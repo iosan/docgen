@@ -1,13 +1,14 @@
 #include <gtest/gtest.h>
 #include "text_viewer.h"
-#include "text_section.h"
-#include "section_manager.h"
+#include "document.h"
 #include "main_window.h"
 #include "markdown_html.h"
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
 #include <fstream>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 
 // Initialize GTK for testing
 class GtkTestEnvironment : public ::testing::Environment {
@@ -67,658 +68,6 @@ TEST_F(TextViewerTest, LoadEmptyFile) {
     std::remove("empty_file.txt");
 }
 
-// TextSection Tests
-class TextSectionTest : public ::testing::Test {
-protected:
-    void SetUp() override {
-        // GTK needs to be initialized
-    }
-};
-
-TEST_F(TextSectionTest, Construction) {
-    TextSection section(1, "Test Section");
-    
-    EXPECT_EQ(section.getPosition(), 1);
-    EXPECT_EQ(section.getHeader(), "Test Section");
-    EXPECT_NE(section.getContainer(), nullptr);
-    EXPECT_NE(section.getOrderButton(), nullptr);
-    
-    // Verify GTK widgets were created properly
-    EXPECT_TRUE(GTK_IS_WIDGET(section.getContainer()));
-    EXPECT_TRUE(GTK_IS_BUTTON(section.getOrderButton()));
-}
-
-TEST_F(TextSectionTest, SetAndGetHeader) {
-    TextSection section(1, "Initial Header");
-    
-    EXPECT_EQ(section.getHeader(), "Initial Header");
-    
-    // setHeader updates internal header_text_ and display labels
-    section.setHeader("Updated Header");
-    
-    // Verify header was updated using the getter
-    EXPECT_EQ(section.getHeader(), "Updated Header");
-}
-
-TEST_F(TextSectionTest, SetContent) {
-    TextSection section(1, "Test");
-    
-    std::string test_content = "Test content\nLine 2\nLine 3";
-    EXPECT_NO_THROW(section.setContent(test_content));
-    
-    // Test with empty content
-    EXPECT_NO_THROW(section.setContent(""));
-    
-    // Test with special characters
-    EXPECT_NO_THROW(section.setContent("Special: <>&\"'\n\t"));
-}
-
-TEST_F(TextSectionTest, PositionUpdate) {
-    TextSection section(1, "Test");
-    
-    EXPECT_EQ(section.getPosition(), 1);
-    
-    section.setPosition(5);
-    EXPECT_EQ(section.getPosition(), 5);
-    
-    section.setPosition(0);
-    EXPECT_EQ(section.getPosition(), 0);
-    
-    section.setPosition(100);
-    EXPECT_EQ(section.getPosition(), 100);
-}
-
-TEST_F(TextSectionTest, VisibilityControl) {
-    TextSection section(1, "Test");
-    
-    // Show the section
-    EXPECT_NO_THROW(section.show());
-    EXPECT_TRUE(gtk_widget_get_visible(section.getContainer()));
-    
-    // Hide the section
-    EXPECT_NO_THROW(section.hide());
-    EXPECT_FALSE(gtk_widget_get_visible(section.getContainer()));
-    
-    // Show again
-    section.show();
-    EXPECT_TRUE(gtk_widget_get_visible(section.getContainer()));
-}
-
-TEST_F(TextSectionTest, MultipleHeaderUpdates) {
-    TextSection section(1, "Original");
-    
-    section.setHeader("Update 1");
-    section.setHeader("Update 2");
-    section.setHeader("Final Header");
-    
-    // Verify final header using getter
-    EXPECT_EQ(section.getHeader(), "Final Header");
-}
-
-// SectionManager Tests
-class SectionManagerTest : public ::testing::Test {
-protected:
-    GtkWidget* text_container;
-    GtkWidget* order_box;
-    SectionManager* manager;
-    
-    void SetUp() override {
-        text_container = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        order_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-        manager = new SectionManager(text_container, order_box);
-    }
-    
-    void TearDown() override {
-        delete manager;
-        gtk_widget_destroy(text_container);
-        gtk_widget_destroy(order_box);
-    }
-};
-
-TEST_F(SectionManagerTest, InitialState) {
-    EXPECT_EQ(manager->getSectionCount(), 0);
-    EXPECT_FALSE(manager->hasContent());
-}
-
-TEST_F(SectionManagerTest, AddSection) {
-    manager->addSection("Section 1", "Content 1");
-    
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    EXPECT_TRUE(manager->hasContent());
-}
-
-TEST_F(SectionManagerTest, AddMultipleSections) {
-    manager->addSection("Section 1", "Content 1");
-    manager->addSection("Section 2", "Content 2");
-    manager->addSection("Section 3", "Content 3");
-    
-    EXPECT_EQ(manager->getSectionCount(), 3);
-    EXPECT_TRUE(manager->hasContent());
-}
-
-TEST_F(SectionManagerTest, AddSectionWithoutContent) {
-    manager->addSection("Empty Section");
-    
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    EXPECT_TRUE(manager->hasContent());
-}
-
-TEST_F(SectionManagerTest, ClearAll) {
-    manager->addSection("Section 1", "Content 1");
-    manager->addSection("Section 2", "Content 2");
-    
-    EXPECT_EQ(manager->getSectionCount(), 2);
-    
-    manager->clearAll();
-    
-    EXPECT_EQ(manager->getSectionCount(), 0);
-    EXPECT_FALSE(manager->hasContent());
-}
-
-TEST_F(SectionManagerTest, ClearEmptyManager) {
-    // Should not crash when clearing empty manager
-    EXPECT_NO_THROW(manager->clearAll());
-    EXPECT_EQ(manager->getSectionCount(), 0);
-}
-
-TEST_F(SectionManagerTest, MainSectionContent) {
-    std::string test_content = "Main section test content\nWith multiple lines";
-    
-    EXPECT_NO_THROW(manager->setMainSectionContent(test_content));
-    EXPECT_NO_THROW(manager->showMainSection());
-    EXPECT_NO_THROW(manager->hideMainSection());
-    
-    // Set content multiple times
-    manager->setMainSectionContent("Content 1");
-    manager->setMainSectionContent("Content 2");
-    manager->setMainSectionContent("");
-}
-
-TEST_F(SectionManagerTest, WidgetIntegration) {
-    manager->addSection("Test Section", "Test Content");
-    
-    // Check that widgets were added to containers
-    GList* text_children = gtk_container_get_children(GTK_CONTAINER(text_container));
-    GList* order_children = gtk_container_get_children(GTK_CONTAINER(order_box));
-    
-    // Should have main section + added section
-    EXPECT_GE(g_list_length(text_children), 1);
-    EXPECT_GE(g_list_length(order_children), 1);
-    
-    // Verify widgets are valid GTK widgets
-    for (GList* l = text_children; l != NULL; l = l->next) {
-        EXPECT_TRUE(GTK_IS_WIDGET(l->data));
-    }
-    for (GList* l = order_children; l != NULL; l = l->next) {
-        EXPECT_TRUE(GTK_IS_WIDGET(l->data));
-    }
-    
-    g_list_free(text_children);
-    g_list_free(order_children);
-}
-
-TEST_F(SectionManagerTest, ClearAllRemovesWidgets) {
-    manager->addSection("Section 1", "Content 1");
-    manager->addSection("Section 2", "Content 2");
-    
-    manager->clearAll();
-    
-    GList* text_children = gtk_container_get_children(GTK_CONTAINER(text_container));
-    GList* order_children = gtk_container_get_children(GTK_CONTAINER(order_box));
-    
-    // Should only have main section left (which is hidden)
-    int text_count = g_list_length(text_children);
-    int order_count = g_list_length(order_children);
-    
-    g_list_free(text_children);
-    g_list_free(order_children);
-    
-    // After clear, non-main sections should be removed
-    EXPECT_LE(text_count, 1);  // Only main section
-    EXPECT_LE(order_count, 1); // Only main order button
-}
-
-TEST_F(SectionManagerTest, AddManySection) {
-    // Add multiple sections to test counter and management
-    for (int i = 1; i <= 10; i++) {
-        std::string header = "Section " + std::to_string(i);
-        std::string content = "Content for section " + std::to_string(i);
-        manager->addSection(header, content);
-    }
-    
-    EXPECT_EQ(manager->getSectionCount(), 10);
-    EXPECT_TRUE(manager->hasContent());
-    
-    manager->clearAll();
-    EXPECT_EQ(manager->getSectionCount(), 0);
-}
-
-TEST_F(SectionManagerTest, AlternateClearAndAdd) {
-    manager->addSection("Section 1", "Content 1");
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    
-    manager->clearAll();
-    EXPECT_EQ(manager->getSectionCount(), 0);
-    
-    manager->addSection("Section 2", "Content 2");
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    
-    manager->addSection("Section 3", "Content 3");
-    EXPECT_EQ(manager->getSectionCount(), 2);
-    
-    manager->clearAll();
-    EXPECT_EQ(manager->getSectionCount(), 0);
-}
-
-TEST_F(SectionManagerTest, LongContent) {
-    std::string long_content;
-    for (int i = 0; i < 100; i++) {
-        long_content += "This is line " + std::to_string(i) + " of the long content.\n";
-    }
-    
-    EXPECT_NO_THROW(manager->addSection("Long Section", long_content));
-    EXPECT_EQ(manager->getSectionCount(), 1);
-}
-
-TEST_F(SectionManagerTest, SpecialCharactersInContent) {
-    std::string special_content = "Special chars: <>&\"'\n\t@#$%^&*()[]{}|\\";
-    EXPECT_NO_THROW(manager->addSection("Special", special_content));
-    EXPECT_EQ(manager->getSectionCount(), 1);
-}
-
-TEST_F(SectionManagerTest, SaveAndLoadEmptySet) {
-    std::string filename = "test_empty_set.txt";
-    
-    // Save empty set
-    EXPECT_TRUE(manager->saveToFile(filename));
-    
-    // Load it back
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    EXPECT_EQ(manager->getSectionCount(), 0);
-    
-    // Clean up
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, SaveAndLoadSingleSection) {
-    std::string filename = "test_single_section.txt";
-    
-    // Add a section
-    manager->addSection("Test Header", "Test Content\nLine 2\nLine 3");
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    
-    // Save it
-    EXPECT_TRUE(manager->saveToFile(filename));
-    
-    // Clear and reload
-    manager->clearAll();
-    EXPECT_EQ(manager->getSectionCount(), 0);
-    
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    
-    // Clean up
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, SaveAndLoadMultipleSections) {
-    std::string filename = "test_multiple_sections.txt";
-    
-    // Add multiple sections
-    manager->addSection("Header 1", "Content 1");
-    manager->addSection("Header 2", "Content 2\nWith multiple lines");
-    manager->addSection("Header 3", "Content 3");
-    EXPECT_EQ(manager->getSectionCount(), 3);
-    
-    // Save it
-    EXPECT_TRUE(manager->saveToFile(filename));
-    
-    // Clear and reload
-    manager->clearAll();
-    EXPECT_EQ(manager->getSectionCount(), 0);
-    
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    EXPECT_EQ(manager->getSectionCount(), 3);
-    
-    // Clean up
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, LoadNonExistentFile) {
-    // Should return false for non-existent file
-    EXPECT_FALSE(manager->loadFromFile("non_existent_file_123456.txt"));
-}
-
-TEST_F(SectionManagerTest, SaveToInvalidPath) {
-    manager->addSection("Test", "Content");
-    // Should return false for invalid path
-    EXPECT_FALSE(manager->saveToFile("/invalid/path/that/does/not/exist/file.txt"));
-}
-
-// Headline and Level Tests
-TEST_F(TextSectionTest, HeadlineManagement) {
-    TextSection section(1, "Test Section");
-    
-    // Test setting and getting headline
-    section.setHeadline("Test Headline");
-    EXPECT_EQ(section.getHeadline(), "Test Headline");
-    
-    // Test empty headline
-    section.setHeadline("");
-    EXPECT_EQ(section.getHeadline(), "");
-    
-    // Test headline with special characters
-    section.setHeadline("Special: <>&\"'\n\t");
-    EXPECT_EQ(section.getHeadline(), "Special: <>&\"'\n\t");
-}
-
-TEST_F(TextSectionTest, HeadlineLevelManagement) {
-    TextSection section(1, "Test Section");
-    
-    // Test default level (should be 1)
-    EXPECT_EQ(section.getHeadlineLevel(), 1);
-    
-    // Test setting level 1
-    section.setHeadlineLevel(1);
-    EXPECT_EQ(section.getHeadlineLevel(), 1);
-    
-    // Test setting level 2
-    section.setHeadlineLevel(2);
-    EXPECT_EQ(section.getHeadlineLevel(), 2);
-    
-    // Test setting level 3
-    section.setHeadlineLevel(3);
-    EXPECT_EQ(section.getHeadlineLevel(), 3);
-    
-    // Test multiple level changes
-    section.setHeadlineLevel(1);
-    section.setHeadlineLevel(3);
-    section.setHeadlineLevel(2);
-    EXPECT_EQ(section.getHeadlineLevel(), 2);
-}
-
-TEST_F(TextSectionTest, HeadlineAndLevelTogether) {
-    TextSection section(1, "Test");
-    
-    section.setHeadline("First Headline");
-    section.setHeadlineLevel(1);
-    
-    EXPECT_EQ(section.getHeadline(), "First Headline");
-    EXPECT_EQ(section.getHeadlineLevel(), 1);
-    
-    section.setHeadline("Second Headline");
-    section.setHeadlineLevel(3);
-    
-    EXPECT_EQ(section.getHeadline(), "Second Headline");
-    EXPECT_EQ(section.getHeadlineLevel(), 3);
-}
-
-TEST_F(SectionManagerTest, DeleteSection) {
-    manager->addSection("Section 1", "Content 1");
-    manager->addSection("Section 2", "Content 2");
-    manager->addSection("Section 3", "Content 3");
-    
-    EXPECT_EQ(manager->getSectionCount(), 3);
-    
-    // Delete middle section
-    if (manager->getSectionCount() > 1) {
-        // Note: deleteSection is called through TextSection's delete button
-        // We're testing that the manager supports deletion
-        EXPECT_TRUE(manager->hasContent());
-    }
-}
-
-TEST_F(SectionManagerTest, GenerateAsciiDocEmpty) {
-    std::string doc = manager->generateAsciiDoc("");
-    EXPECT_TRUE(doc.empty() || doc == "\n" || doc == "");
-}
-
-TEST_F(SectionManagerTest, GenerateAsciiDocWithTitle) {
-    std::string doc = manager->generateAsciiDoc("Test Document");
-    EXPECT_TRUE(doc.find("= Test Document") != std::string::npos);
-}
-
-// [DISABLED] This test is not compatible with headless GTK test environments.
-// TEST_F(SectionManagerTest, GenerateAsciiDocWithSections) {
-//     manager->addSection("Section 1", "Content 1");
-//     if (manager->getSectionAt(0)) {
-//         manager->getSectionAt(0)->setHeadline("Test Headline");
-//         manager->getSectionAt(0)->setHeadlineLevel(1);
-//     }
-//     std::string doc = manager->generateAsciiDoc("My Document");
-//     EXPECT_TRUE(doc.find("= My Document") != std::string::npos);
-//     EXPECT_TRUE(doc.find("== Test Headline") != std::string::npos);
-// }
-
-TEST_F(SectionManagerTest, SaveAndLoadWithHeadlines) {
-    std::string filename = "test_headlines.docgenset";
-    
-    // Add sections with headlines and levels
-    manager->addSection("Section 1", "Content 1");
-    if (manager->getSectionAt(0)) {
-        manager->getSectionAt(0)->setHeadline("First Headline");
-        manager->getSectionAt(0)->setHeadlineLevel(1);
-    }
-    
-    manager->addSection("Section 2", "Content 2");
-    if (manager->getSectionAt(1)) {
-        manager->getSectionAt(1)->setHeadline("Second Headline");
-        manager->getSectionAt(1)->setHeadlineLevel(3);
-    }
-    
-    // Save
-    EXPECT_TRUE(manager->saveToFile(filename));
-    
-    // Clear and reload
-    manager->clearAll();
-    EXPECT_EQ(manager->getSectionCount(), 0);
-    
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    EXPECT_EQ(manager->getSectionCount(), 2);
-    
-    // Verify headlines and levels were preserved
-    if (manager->getSectionCount() >= 2) {
-        EXPECT_EQ(manager->getSectionAt(0)->getHeadline(), "First Headline");
-        EXPECT_EQ(manager->getSectionAt(0)->getHeadlineLevel(), 1);
-        
-        EXPECT_EQ(manager->getSectionAt(1)->getHeadline(), "Second Headline");
-        EXPECT_EQ(manager->getSectionAt(1)->getHeadlineLevel(), 3);
-    }
-    
-    // Clean up
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, LoadedDocumentTitle) {
-    std::string filename = "test_doc_title.docgenset";
-    
-    // Create a file with document title
-    std::ofstream file(filename);
-    file << "[DOCUMENT_TITLE:My Test Title]\n";
-    file << "[SECTION:Test Section]\n";
-    file << "[HEADLINE:Test Headline]\n";
-    file << "[LEVEL:2]\n";
-    file << "Test content\n";
-    file << "[END_SECTION]\n";
-    file.close();
-    
-    // Load the file
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    
-    // Verify loaded document title
-    EXPECT_EQ(manager->getLoadedDocumentTitle(), "My Test Title");
-    
-    // Clean up
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, SaveAndLoadDocumentTitle) {
-    std::string filename = "test_title_roundtrip.docgenset";
-    manager->addSection("a.txt", "Content");
-    EXPECT_TRUE(manager->saveToFile(filename, "Title [draft] v2"));
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    EXPECT_EQ(manager->getLoadedDocumentTitle(), "Title [draft] v2");
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, SaveAndLoadContentResemblingTags) {
-    std::string filename = "test_tag_content.docgenset";
-    std::string content = "[HEADLINE:x]\n[LEVEL:abc]\n[TYPE:box]\n[SECTION:y]\n"
-                          "[DOCUMENT_TITLE:z]\n[END_SECTION]\n\\[END_SECTION]\nlast\n";
-    manager->addSection("a[1].txt", content);
-    manager->getSectionAt(0)->setHeadline("Array a[0] and b[1]!");
-    std::string before = manager->generateMarkdown();
-    
-    EXPECT_TRUE(manager->saveToFile(filename));
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    
-    ASSERT_EQ(manager->getSectionCount(), 1);
-    EXPECT_EQ(manager->getSectionAt(0)->getHeader(), "a[1].txt");
-    EXPECT_EQ(manager->getSectionAt(0)->getHeadline(), "Array a[0] and b[1]!");
-    EXPECT_EQ(manager->getSectionAt(0)->getSectionType(), "text");
-    EXPECT_EQ(manager->getLoadedDocumentTitle(), "");
-    EXPECT_NE(before.find(content), std::string::npos);
-    EXPECT_EQ(manager->generateMarkdown(), before);
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, LoadMalformedLevelFallsBackToDefault) {
-    std::string filename = "test_bad_level.docgenset";
-    for (const char* level : {"abc", "", "99999999999999", "7"}) {
-        std::ofstream file(filename);
-        file << "[SECTION:a.txt]\n[HEADLINE:h]\n[LEVEL:" << level << "]\n[TYPE:text]\nc\n[END_SECTION]\n";
-        file.close();
-        EXPECT_TRUE(manager->loadFromFile(filename));
-        ASSERT_EQ(manager->getSectionCount(), 1);
-        EXPECT_EQ(manager->getSectionAt(0)->getHeadlineLevel(), 2);
-    }
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, GetSectionsInOrder) {
-    manager->addSection("First", "Content 1");
-    manager->addSection("Second", "Content 2");
-    manager->addSection("Third", "Content 3");
-    
-    auto sections = manager->getSectionsInOrder();
-    
-    EXPECT_EQ(sections.size(), 3);
-    EXPECT_EQ(sections[0].first, "First");
-    EXPECT_EQ(sections[1].first, "Second");
-    EXPECT_EQ(sections[2].first, "Third");
-}
-
-TEST_F(SectionManagerTest, MainSectionVisibility) {
-    // Initially main section exists
-    EXPECT_NO_THROW(manager->hideMainSection());
-    EXPECT_NO_THROW(manager->showMainSection());
-    
-    // Set content and show
-    manager->setMainSectionContent("Main content here");
-    manager->showMainSection();
-    
-    // Hide and show again
-    manager->hideMainSection();
-    manager->showMainSection();
-}
-
-TEST_F(SectionManagerTest, SaveEmptyHeadline) {
-    std::string filename = "test_empty_headline.docgenset";
-    
-    manager->addSection("Test Section", "Content");
-    // Leave headline empty (default)
-    
-    EXPECT_TRUE(manager->saveToFile(filename));
-    
-    manager->clearAll();
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    if (manager->getSectionAt(0)) {
-        EXPECT_EQ(manager->getSectionAt(0)->getHeadline(), "");
-    }
-    
-    std::remove(filename.c_str());
-}
-
-TEST_F(SectionManagerTest, MultipleAddAndClearCycles) {
-    for (int cycle = 0; cycle < 5; cycle++) {
-        manager->addSection("Section A", "Content A");
-        manager->addSection("Section B", "Content B");
-        EXPECT_EQ(manager->getSectionCount(), 2);
-        
-        manager->clearAll();
-        EXPECT_EQ(manager->getSectionCount(), 0);
-    }
-}
-
-TEST_F(TextSectionTest, ContentWithNewlines) {
-    TextSection section(1, "Test");
-    
-    std::string content = "Line 1\nLine 2\nLine 3\n\nLine 5";
-    section.setContent(content);
-    
-    // Verify no crash and proper handling
-    EXPECT_NO_THROW(section.show());
-}
-
-TEST_F(TextSectionTest, LongHeader) {
-    std::string long_header;
-    for (int i = 0; i < 100; i++) {
-        long_header += "A";
-    }
-    
-    TextSection section(1, long_header);
-    EXPECT_EQ(section.getHeader(), long_header);
-    
-    section.setHeader("Short");
-    EXPECT_EQ(section.getHeader(), "Short");
-}
-
-TEST_F(SectionManagerTest, AsciiDocGenerationWithDifferentLevels) {
-    manager->addSection("Section L1", "Content for level 1");
-    if (manager->getSectionAt(0)) {
-        manager->getSectionAt(0)->setHeadline("Level 1 Headline");
-        manager->getSectionAt(0)->setHeadlineLevel(1);
-    }
-    
-    manager->addSection("Section L2", "Content for level 2");
-    if (manager->getSectionAt(1)) {
-        manager->getSectionAt(1)->setHeadline("Level 2 Headline");
-        manager->getSectionAt(1)->setHeadlineLevel(2);
-    }
-    
-    manager->addSection("Section L3", "Content for level 3");
-    if (manager->getSectionAt(2)) {
-        manager->getSectionAt(2)->setHeadline("Level 3 Headline");
-        manager->getSectionAt(2)->setHeadlineLevel(3);
-    }
-    
-    std::string doc = manager->generateAsciiDoc("Test Document");
-    
-    // Verify different heading levels are present
-    EXPECT_TRUE(doc.find("== Level 1 Headline") != std::string::npos);
-    EXPECT_TRUE(doc.find("=== Level 2 Headline") != std::string::npos);
-    EXPECT_TRUE(doc.find("==== Level 3 Headline") != std::string::npos);
-}
-
-TEST_F(SectionManagerTest, SaveAndLoadEmptyHeadlineAndDefaultLevel) {
-    std::string filename = "test_defaults.docgenset";
-    
-    manager->addSection("Test", "Content");
-    // Don't set headline or level, use defaults
-    
-    EXPECT_TRUE(manager->saveToFile(filename));
-    
-    manager->clearAll();
-    EXPECT_TRUE(manager->loadFromFile(filename));
-    
-    EXPECT_EQ(manager->getSectionCount(), 1);
-    
-    std::remove(filename.c_str());
-}
-
 TEST_F(TextViewerTest, LoadFileWithUnicode) {
     std::ofstream testFile("test_unicode.txt");
     testFile << "Hello 世界\nΓεια σου κόσμε\nПривет мир";
@@ -730,6 +79,146 @@ TEST_F(TextViewerTest, LoadFileWithUnicode) {
     EXPECT_TRUE(content.find("мир") != std::string::npos);
     
     std::remove("test_unicode.txt");
+}
+
+// Document Tests
+static Section makeSection(const std::string& headline, int level, const std::string& type = "text",
+                           const std::string& content = "Content") {
+    Section section;
+    section.name = headline + ".txt";
+    section.headline = headline;
+    section.level = level;
+    section.type = type;
+    section.content = content;
+    return section;
+}
+
+// Sections A, B, ... with the given levels
+static Document makeOutline(const std::vector<int>& levels) {
+    Document document;
+    for (size_t i = 0; i < levels.size(); ++i) {
+        document.sections.push_back(makeSection(std::string(1, static_cast<char>('A' + i)), levels[i]));
+    }
+    return document;
+}
+
+static std::string order(const Document& document) {
+    std::string result;
+    for (const Section& section : document.sections) result += section.headline;
+    return result;
+}
+
+TEST(DocumentTest, SubtreeIncludesDeeperSections) {
+    Document document = makeOutline({1, 2, 3, 2, 1});
+    EXPECT_EQ(document.subtreeEnd(0), 4u);
+    EXPECT_EQ(document.subtreeEnd(1), 3u);
+    EXPECT_EQ(document.subtreeEnd(2), 3u);
+    EXPECT_EQ(document.subtreeEnd(4), 5u);
+}
+
+TEST(DocumentTest, MoveTakesSubsectionsAlong) {
+    Document document = makeOutline({1, 2, 3, 1, 2});
+    EXPECT_EQ(document.moveSubtree(0, 5), 2u);
+    EXPECT_EQ(order(document), "DEABC");
+    EXPECT_EQ(document.moveSubtree(2, 0), 0u);
+    EXPECT_EQ(order(document), "ABCDE");
+    EXPECT_EQ(document.moveSubtree(1, 4), 2u);
+    EXPECT_EQ(order(document), "ADBCE");
+}
+
+TEST(DocumentTest, MoveIntoItselfDoesNothing) {
+    Document document = makeOutline({1, 2, 3, 1});
+    for (size_t before : {0u, 1u, 2u, 3u}) {
+        EXPECT_EQ(document.moveSubtree(0, before), 0u);
+        EXPECT_EQ(order(document), "ABCD");
+    }
+}
+
+TEST(DocumentTest, StepMovesOverSiblingsAndOutOfParents) {
+    Document document = makeOutline({1, 2, 1, 2});
+    EXPECT_EQ(document.stepTarget(0, true), 0u);   // Already first
+    EXPECT_EQ(document.stepTarget(2, true), 0u);   // C over A and B
+    EXPECT_EQ(document.stepTarget(0, false), 4u);  // A over C and D
+    EXPECT_EQ(document.stepTarget(1, false), 3u);  // B into C
+    EXPECT_EQ(document.stepTarget(3, true), 2u);   // D out of C
+    EXPECT_EQ(document.moveSubtree(3, document.stepTarget(3, false)), 3u);  // Already last
+}
+
+TEST(DocumentTest, FileRoundTrip) {
+    const std::string filename = "test_document.docgenset";
+    Document document;
+    document.title = "Title [draft] v2";
+    document.sections.push_back(makeSection("First", 1, "quote", "Text\n\nwith \xE4\xB8\x96\xE7\x95\x8C\n"));
+    document.sections.push_back(makeSection("", 3, "box", ""));
+    document.sections.push_back(makeSection("Array a[0] and b[1]!", 2, "text",
+        "[HEADLINE:x]\n[LEVEL:abc]\n[TYPE:box]\n[SECTION:y]\n[DOCUMENT_TITLE:z]\n"
+        "[END_SECTION]\n\\[END_SECTION]\nlast\n"));
+    ASSERT_TRUE(document.saveToFile(filename));
+    
+    Document loaded;
+    ASSERT_TRUE(loaded.loadFromFile(filename));
+    EXPECT_EQ(loaded.title, document.title);
+    ASSERT_EQ(loaded.sections.size(), 3u);
+    for (size_t i = 0; i < 3; ++i) {
+        EXPECT_EQ(loaded.sections[i].name, document.sections[i].name);
+        EXPECT_EQ(loaded.sections[i].headline, document.sections[i].headline);
+        EXPECT_EQ(loaded.sections[i].level, document.sections[i].level);
+        EXPECT_EQ(loaded.sections[i].type, document.sections[i].type);
+        EXPECT_EQ(loaded.sections[i].content, document.sections[i].content);
+    }
+    std::remove(filename.c_str());
+}
+
+TEST(DocumentTest, EmptyDocumentRoundTrip) {
+    EXPECT_EQ(Document().serialize(), "");
+    EXPECT_TRUE(Document::parse("").sections.empty());
+}
+
+TEST(DocumentTest, MissingOrMalformedTagsUseDefaults) {
+    Document document = Document::parse("ignored\n[SECTION:a.txt]\nText\n[END_SECTION]\n");
+    ASSERT_EQ(document.sections.size(), 1u);
+    EXPECT_EQ(document.sections[0].headline, "");
+    EXPECT_EQ(document.sections[0].level, 2);
+    EXPECT_EQ(document.sections[0].type, "text");
+    EXPECT_EQ(document.sections[0].content, "Text");
+    
+    for (const std::string level : {"abc", "", "99999999999999", "7"}) {
+        document = Document::parse("[SECTION:a]\n[LEVEL:" + level + "]\n[TYPE:unknown]\nc\n[END_SECTION]\n");
+        ASSERT_EQ(document.sections.size(), 1u);
+        EXPECT_EQ(document.sections[0].level, 2);
+        EXPECT_EQ(document.sections[0].type, "text");
+    }
+    
+    EXPECT_TRUE(Document::parse("[SECTION:a.txt]\nNo end").sections.empty());
+    EXPECT_TRUE(Document::parse("[SECTION:]\nNo name\n[END_SECTION]\n").sections.empty());
+}
+
+TEST(DocumentTest, FileErrorsAreReported) {
+    Document document = makeOutline({1});
+    EXPECT_FALSE(document.saveToFile("/nonexistent_directory/file.docgenset"));
+    EXPECT_FALSE(document.loadFromFile("does_not_exist.docgenset"));
+    EXPECT_EQ(order(document), "A");  // Unchanged
+}
+
+TEST(DocumentTest, MarkdownExport) {
+    Document document;
+    document.title = "Doc";
+    document.sections = {makeSection("One", 1), makeSection("Two", 2, "quote", "a\nb"),
+                         makeSection("Three", 3, "box"), makeSection("", 1)};
+    EXPECT_EQ(document.toMarkdown(),
+              "# Doc\n\n## One\n\nContent\n\n### Two\n\n> a\n> b\n\n#### Three\n\n```\nContent\n```\n\nContent\n\n");
+    EXPECT_EQ(document.toMarkdown(1), "# Doc\n\n## One\n\nContent\n\n");
+    EXPECT_EQ(Document().toMarkdown(), "# Default title\n\n");
+}
+
+TEST(DocumentTest, AsciiDocExport) {
+    Document document;
+    document.title = "Doc";
+    document.sections = {makeSection("One", 1), makeSection("Two", 2, "quote"),
+                         makeSection("Three", 3, "box"), makeSection("", 1)};
+    EXPECT_EQ(document.toAsciiDoc(),
+              "= Doc\n\n== One\n\nContent\n\n=== Two\n\n[quote]\n____\nContent\n____\n\n"
+              "==== Three\n\n****\nContent\n****\n\nContent\n\n");
 }
 
 // Markdown Preview Tests
@@ -749,6 +238,8 @@ class MainWindowTest : public ::testing::Test {
 protected:
     GtkApplication* app = nullptr;
     MainWindow* window = nullptr;
+    gchar* folder = nullptr;
+    gchar* original_folder = nullptr;
     int dialogs_answered = 0;
     gint answer = GTK_RESPONSE_CANCEL;
     guint timer = 0;
@@ -757,6 +248,10 @@ protected:
     
     void SetUp() override {
         g_setenv("LIBGL_ALWAYS_SOFTWARE", "1", FALSE);
+        // Own folder, so that tests can run in parallel
+        original_folder = g_get_current_dir();
+        folder = g_dir_make_tmp("docgen-test-XXXXXX", nullptr);
+        ASSERT_EQ(g_chdir(folder), 0);
         app = gtk_application_new("com.docgen.test", G_APPLICATION_NON_UNIQUE);
         ASSERT_TRUE(g_application_register(G_APPLICATION(app), nullptr, nullptr));
         window = new MainWindow(app);
@@ -770,6 +265,10 @@ protected:
             auto* self = static_cast<MainWindowTest*>(data);
             GList* toplevels = gtk_window_list_toplevels();
             for (GList* l = toplevels; l; l = l->next) {
+                if (GTK_IS_FILE_CHOOSER_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
+                    self->answerFileChooser(GTK_FILE_CHOOSER(l->data));
+                    break;
+                }
                 if (GTK_IS_MESSAGE_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
                     self->dialogs_answered++;
                     gtk_dialog_response(GTK_DIALOG(l->data), self->answer);
@@ -781,6 +280,93 @@ protected:
         }, this);
     }
     
+    // ----- File choosers -----
+    std::vector<std::string> chosen_files;  // Empty to cancel
+    int choosers_answered = 0;
+    int chooser_ticks = 0;
+    
+    void answerFileChooser(GtkFileChooser* chooser) {
+        // Choosers load folders in the background: set the files, then wait a moment
+        if (chooser_ticks++ == 0) {
+            const bool saving = gtk_file_chooser_get_action(chooser) == GTK_FILE_CHOOSER_ACTION_SAVE;
+            for (const std::string& file : chosen_files) {
+                if (saving) {
+                    gtk_file_chooser_set_current_folder(chooser, folder);
+                    gtk_file_chooser_set_current_name(chooser, file.c_str());
+                } else {
+                    gtk_file_chooser_select_filename(chooser, (std::string(folder) + "/" + file).c_str());
+                }
+            }
+        } else if (chooser_ticks > 25) {
+            chooser_ticks = 0;
+            choosers_answered++;
+            gtk_dialog_response(GTK_DIALOG(chooser), chosen_files.empty() ? GTK_RESPONSE_CANCEL : GTK_RESPONSE_ACCEPT);
+        }
+    }
+    
+    // ----- Widgets -----
+    struct WidgetSearch { std::function<bool(GtkWidget*)> matches; GtkWidget* found; };
+    static void findWidget(GtkWidget* widget, gpointer data) {
+        auto* search = static_cast<WidgetSearch*>(data);
+        if (search->found) return;
+        if (search->matches(widget)) search->found = widget;
+        else if (GTK_IS_CONTAINER(widget)) gtk_container_forall(GTK_CONTAINER(widget), findWidget, data);
+    }
+    GtkWidget* find(const std::function<bool(GtkWidget*)>& matches) {
+        WidgetSearch search{matches, nullptr};
+        findWidget(GTK_WIDGET(window->getWindow()), &search);
+        return search.found;
+    }
+    GtkWidget* named(const char* name) {
+        return find([name](GtkWidget* widget) { return strcmp(gtk_widget_get_name(widget), name) == 0; });
+    }
+    GtkListBox* outline() {
+        return GTK_LIST_BOX(find([](GtkWidget* widget) { return GTK_IS_LIST_BOX(widget); }));
+    }
+    std::string headline() { return gtk_entry_get_text(GTK_ENTRY(named("headline"))); }
+    
+    // Outline rows from top to bottom, such as "Alpha|Beta (quote)"
+    std::string rows() {
+        std::string result;
+        GtkListBoxRow* row;
+        for (int i = 0; (row = gtk_list_box_get_row_at_index(outline(), i)); ++i) {
+            auto text = [row](const char* key) {
+                return std::string(gtk_label_get_text(GTK_LABEL(g_object_get_data(G_OBJECT(row), key))));
+            };
+            if (i > 0) result += "|";
+            result += text("label");
+            if (!text("type").empty()) result += " (" + text("type") + ")";
+        }
+        return result;
+    }
+    void select(int index) {
+        gtk_list_box_select_row(outline(), gtk_list_box_get_row_at_index(outline(), index));
+    }
+    void pressKey(guint key, guint modifiers = 0) {
+        GdkEvent* event = gdk_event_new(GDK_KEY_PRESS);
+        event->key.keyval = key;
+        event->key.state = modifiers;
+        gboolean handled = FALSE;
+        g_signal_emit_by_name(outline(), "key-press-event", event, &handled);
+        gdk_event_free(event);
+        EXPECT_TRUE(handled);
+    }
+    void openOutline() {
+        Document document;
+        document.sections = {makeSection("Alpha", 1), makeSection("Beta", 2), makeSection("Gamma", 1)};
+        ASSERT_TRUE(document.saveToFile(set_file));
+        window->openFile(set_file);
+        ASSERT_EQ(rows(), "Alpha|Beta|Gamma");
+    }
+    static void runMainLoop(int milliseconds) {
+        bool done = false;
+        g_timeout_add(milliseconds, [](gpointer data) -> gboolean {
+            *static_cast<bool*>(data) = true;
+            return G_SOURCE_REMOVE;
+        }, &done);
+        while (!done) g_main_context_iteration(nullptr, TRUE);
+    }
+    
     void TearDown() override {
         if (timer) g_source_remove(timer);
         if (window) gtk_widget_destroy(GTK_WIDGET(window->getWindow()));
@@ -788,6 +374,10 @@ protected:
         g_clear_object(&app);
         std::remove(set_file.c_str());
         std::remove(text_file.c_str());
+        EXPECT_EQ(g_chdir(original_folder), 0);
+        EXPECT_EQ(g_rmdir(folder), 0) << "Files left in " << folder;
+        g_free(folder);
+        g_free(original_folder);
     }
     
     std::string title() const { return gtk_window_get_title(window->getWindow()); }
@@ -917,30 +507,163 @@ TEST_F(MainWindowTest, OpenSeveralFilesReportsErrorsOnce) {
     EXPECT_TRUE(window->hasUnsavedChanges());
 }
 
+TEST_F(MainWindowTest, OutlineFollowsDocument) {
+    EXPECT_FALSE(gtk_widget_is_sensitive(named("remove")));
+    openOutline();
+    EXPECT_EQ(headline(), "Alpha");
+    
+    select(1);
+    EXPECT_EQ(headline(), "Beta");
+    EXPECT_EQ(gtk_combo_box_get_active(GTK_COMBO_BOX(named("level"))), 1);
+    EXPECT_STREQ(gtk_combo_box_get_active_id(GTK_COMBO_BOX(named("type"))), "text");
+    EXPECT_FALSE(window->hasUnsavedChanges());  // Selecting is not a change
+}
+
+TEST_F(MainWindowTest, EditSelectedSection) {
+    openOutline();
+    select(1);
+    gtk_entry_set_text(GTK_ENTRY(named("headline")), "Renamed <b>");
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(named("type")), "quote");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(named("level")), 2);
+    EXPECT_EQ(rows(), "Alpha|Renamed <b> (quote)|Gamma");
+    
+    gtk_entry_set_text(GTK_ENTRY(named("headline")), "");
+    EXPECT_EQ(rows(), "Alpha|Beta.txt (quote)|Gamma");  // File name without a headline
+    
+    gtk_entry_set_text(GTK_ENTRY(named("document-title")), "New Title");
+    EXPECT_EQ(window->getDocumentTitle(), "New Title");
+    
+    ASSERT_TRUE(window->save());
+    Document saved;
+    ASSERT_TRUE(saved.loadFromFile(set_file));
+    EXPECT_EQ(saved.title, "New Title");
+    EXPECT_EQ(saved.sections[1].type, "quote");
+    EXPECT_EQ(saved.sections[1].level, 3);
+}
+
+TEST_F(MainWindowTest, MoveSectionsWithKeyboard) {
+    openOutline();
+    pressKey(GDK_KEY_Down, GDK_MOD1_MASK);
+    EXPECT_EQ(rows(), "Gamma|Alpha|Beta");
+    EXPECT_EQ(headline(), "Alpha");  // Stays selected
+    pressKey(GDK_KEY_Up, GDK_MOD1_MASK);
+    EXPECT_EQ(rows(), "Alpha|Beta|Gamma");
+    EXPECT_FALSE(window->hasUnsavedChanges());
+}
+
+TEST_F(MainWindowTest, RemoveSectionsAndUndo) {
+    openOutline();
+    select(2);
+    pressKey(GDK_KEY_Delete);
+    EXPECT_EQ(rows(), "Alpha|Beta");
+    EXPECT_EQ(headline(), "Beta");
+    gtk_button_clicked(GTK_BUTTON(named("remove")));
+    gtk_button_clicked(GTK_BUTTON(named("remove")));
+    EXPECT_EQ(rows(), "");
+    EXPECT_FALSE(gtk_widget_is_sensitive(named("remove")));
+    
+    window->undo();
+    EXPECT_EQ(rows(), "Alpha");
+    window->undo();
+    window->undo();
+    EXPECT_EQ(rows(), "Alpha|Beta|Gamma");
+    EXPECT_FALSE(window->hasUnsavedChanges());
+}
+
+TEST_F(MainWindowTest, HeadlinesComeFromFileNames) {
+    std::ofstream("my_first-chapter.md") << "Text";
+    std::ofstream("own_heading.md") << "# Heading\n";
+    window->openFiles({"my_first-chapter.md", "own_heading.md"});
+    EXPECT_EQ(rows(), "My first chapter|own_heading.md");
+    std::remove("my_first-chapter.md");
+    std::remove("own_heading.md");
+}
+
+TEST_F(MainWindowTest, OpenAndAddWithFileChooser) {
+    chosen_files = {set_file};
+    chooseMenuItem("Open Set...");
+    EXPECT_EQ(window->getDocumentTitle(), "Set Title");
+    chosen_files = {text_file};
+    chooseMenuItem("Add Files...");
+    EXPECT_EQ(rows(), "One (quote)|Test window");
+    
+    chosen_files = {};
+    chooseMenuItem("Add Files...");
+    EXPECT_EQ(rows(), "One (quote)|Test window");
+    EXPECT_EQ(choosers_answered, 3);
+}
+
+TEST_F(MainWindowTest, SaveAsAsksForFile) {
+    window->openFile(text_file);
+    EXPECT_FALSE(window->save());  // Chooser cancelled
+    EXPECT_TRUE(window->hasUnsavedChanges());
+    
+    chosen_files = {"test_saved.docgenset"};
+    EXPECT_TRUE(window->save());
+    EXPECT_EQ(title(), "Doc Generator [test_saved.docgenset]");
+    EXPECT_EQ(choosers_answered, 2);
+    std::remove("test_saved.docgenset");
+}
+
+TEST_F(MainWindowTest, ExportWritesFiles) {
+    window->openFile(set_file);
+    chosen_files = {"test_export.md"};
+    chooseMenuItem("Export Markdown...");
+    chosen_files = {"test_export.adoc"};
+    chooseMenuItem("Export AsciiDoc...");
+    
+    EXPECT_EQ(TextViewer().loadFile("test_export.md"), "# Set Title\n\n## One\n\n> Text\n\n");
+    EXPECT_EQ(TextViewer().loadFile("test_export.adoc"),
+              "= Set Title\n\n== One\n\n[quote]\n____\nText\n____\n\n");
+    EXPECT_FALSE(window->hasUnsavedChanges());
+    std::remove("test_export.md");
+    std::remove("test_export.adoc");
+}
+
+TEST_F(MainWindowTest, ExportCanBeCancelled) {
+    window->openFile(text_file);
+    chooseMenuItem("Export Markdown...");  // Save prompt cancelled
+    EXPECT_EQ(choosers_answered, 0);
+    
+    answer = GTK_RESPONSE_NO;
+    chooseMenuItem("Export Markdown...");  // Chooser cancelled
+    EXPECT_EQ(choosers_answered, 1);
+    EXPECT_TRUE(window->hasUnsavedChanges());
+}
+
+// Runs the preview until it shows the document
+TEST_F(MainWindowTest, PreviewShowsDocument) {
+    openOutline();
+    window->show();
+    WebKitWebView* view = WEBKIT_WEB_VIEW(find([](GtkWidget* widget) { return WEBKIT_IS_WEB_VIEW(widget); }));
+    std::string text;
+    for (int i = 0; i < 50 && text.find("Gamma") == std::string::npos; ++i) {
+        runMainLoop(100);
+        bool done = false;
+        struct Result { std::string* text; bool* done; } result{&text, &done};
+        webkit_web_view_evaluate_javascript(view, "document.body.innerText", -1, nullptr, nullptr, nullptr,
+            [](GObject* source, GAsyncResult* async, gpointer data) {
+                auto* result = static_cast<Result*>(data);
+                JSCValue* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source), async, nullptr);
+                if (value) {
+                    gchar* string = jsc_value_to_string(value);
+                    *result->text = string;
+                    g_free(string);
+                    g_object_unref(value);
+                }
+                *result->done = true;
+            }, &result);
+        while (!done) g_main_context_iteration(nullptr, TRUE);
+    }
+    EXPECT_NE(text.find("Default title"), std::string::npos);
+    EXPECT_NE(text.find("Gamma"), std::string::npos);
+    select(2);  // Scrolls the preview
+    runMainLoop(100);
+}
+
 // Main function with GTK environment setup
 int main(int argc, char **argv) {
     ::testing::InitGoogleTest(&argc, argv);
     ::testing::AddGlobalTestEnvironment(new GtkTestEnvironment);
     return RUN_ALL_TESTS();
-}
-
-TEST(AsciiDocLogicTest, GeneratesCorrectHeading) {
-    // Simulate logic for heading generation without GTK widgets
-    int headlineLevel = 1;
-    std::string headline = "Test Headline";
-    std::string header = "Section 1";
-    std::string content = "Content 1";
-    std::string heading_marker;
-    switch (headlineLevel) {
-        case 1: heading_marker = "== "; break;
-        case 2: heading_marker = "=== "; break;
-        case 3: heading_marker = "==== "; break;
-        default: heading_marker = "=== "; break;
-    }
-    std::string doc = "= My Document\n\n";
-    doc += heading_marker + headline + "\n\n";
-    doc += content + "\n\n";
-    EXPECT_TRUE(doc.find("= My Document") != std::string::npos);
-    EXPECT_TRUE(doc.find("== Test Headline") != std::string::npos);
-    EXPECT_TRUE(doc.find("Content 1") != std::string::npos);
 }

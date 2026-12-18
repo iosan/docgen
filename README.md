@@ -5,8 +5,8 @@
 A modern C++/GTK3 document generator with hierarchical section management, Markdown/AsciiDoc export, and live HTML preview.
 
 ## Features
-- Hierarchical document structure (I, II, III headline levels)
-- Modern GTK3 UI with green-toned headline levels
+- Outline with three headline levels; sections move together with their subsections
+- Undo, keyboard shortcuts, and adding files by drag and drop
 - Markdown and AsciiDoc export
 - Live preview of the exported Markdown (WebKit2GTK)
 - Robust test suite (GoogleTest)
@@ -14,25 +14,14 @@ A modern C++/GTK3 document generator with hierarchical section management, Markd
 - Easy dependency installation script
 
 ## Quick Start
-1. **Install dependencies:**
-   ```bash
-   ./resources/install_deps.sh
-   ```
-2. **Build the project:**
-   ```bash
-   mkdir build && cd build
-   cmake -DCMAKE_BUILD_TYPE=Coverage ..
-   make
-   ```
-3. **Run tests:**
-   ```bash
-   make test
-   ```
-4. **Generate coverage report:**
-   ```bash
-   make coverage
-   # Open build/coverage/index.html in your browser
-   ```
+```bash
+make install-deps   # Ubuntu: install the required packages
+make run            # build and start DocGen
+make test           # run the tests
+make coverage       # create build/cov/coverage/index.html
+```
+
+`make help` lists all commands.
 
 ## Project Structure
 - `app/include/` — Core headers
