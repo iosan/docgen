@@ -23,6 +23,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tests for saving and loading document titles, content that looks like
   `.docgenset` tags, and malformed headline levels.
 - User guide, file format reference and development guide in `doc/`.
+- A `LICENSE` file with the MIT license that the README already named.
 
 ### Changed
 - Markdown export writes boxes as GitHub notes (`> [!NOTE]`) instead of code blocks,

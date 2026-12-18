@@ -45,7 +45,7 @@ make coverage       # create build/cov/coverage/index.html
 Pull requests are welcome! Please ensure all tests pass and coverage is above 70%.
 
 ## License
-MIT
+[MIT](LICENSE). The bundled MD4C library has its own [MIT license](lib/md4c/LICENSE.md).
 
 ---
 New to DocGen? Start with the [User Guide](doc/USER_GUIDE.md).
