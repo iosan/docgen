@@ -39,10 +39,13 @@ class MainWindow {
     -refresh(): void
     -updatePreview(): void
     -scrollPreviewTo(index): void
+    -newSection(): void
+    -editText(): void
 }
 
 class OutlineView {
     +on_select: function
+    +on_activate: function
     +on_move: function
     +on_step: function
     +on_remove: function

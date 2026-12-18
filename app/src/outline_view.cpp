@@ -38,6 +38,21 @@ OutlineView::OutlineView() {
         auto* view = static_cast<OutlineView*>(data);
         if (row && !view->updating_) view->on_select(gtk_list_box_row_get_index(row));
     }), this);
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(list_), FALSE);
+    g_signal_connect(list_, "row-activated", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, gpointer data) {
+        auto* view = static_cast<OutlineView*>(data);
+        GdkEvent* event = gtk_get_current_event();
+        // The list takes the focus when the button is released, so wait for that
+        view->activate_on_release_ = event && event->type == GDK_BUTTON_PRESS;
+        if (event) gdk_event_free(event);
+        if (!view->activate_on_release_) view->on_activate(gtk_list_box_row_get_index(row));
+    }), this);
+    g_signal_connect(list_, "event-after", G_CALLBACK(+[](GtkWidget*, GdkEvent* event, gpointer data) {
+        auto* view = static_cast<OutlineView*>(data);
+        if (event->type != GDK_BUTTON_RELEASE || !view->activate_on_release_) return;
+        view->activate_on_release_ = false;
+        if (view->selectedIndex() >= 0) view->on_activate(view->selectedIndex());
+    }), this);
     g_signal_connect(list_, "key-press-event", G_CALLBACK(onKeyPress), this);
     
     gtk_drag_dest_set(list_, (GtkDestDefaults)(GTK_DEST_DEFAULT_MOTION | GTK_DEST_DEFAULT_DROP),

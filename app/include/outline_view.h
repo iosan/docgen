@@ -27,6 +27,7 @@ public:
     void update(const Document& document, int selected); // -1 for no selection
 
     std::function<void(int index)> on_select;
+    std::function<void(int index)> on_activate; // Double-click or Enter
     std::function<void(size_t index, size_t before)> on_move; // See Document::moveSubtree()
     std::function<void(int index, bool up)> on_step;
     std::function<void(int index)> on_remove;
@@ -36,6 +37,7 @@ private:
     GtkWidget* scrolled_;
     GtkWidget* list_;
     bool updating_ = false;
+    bool activate_on_release_ = false; // A double-click is in progress
     int dragged_index_ = -1;
 
     void addRow();

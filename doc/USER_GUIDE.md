@@ -1,7 +1,7 @@
 # User Guide
 
-DocGen combines existing text files into one structured document. You add files
-as sections, give them headlines, put them in order, and export the result as
+DocGen combines text files into one structured document. You add files as sections
+or write new ones, give them headlines, put them in order, and export the result as
 Markdown or AsciiDoc.
 
 - [Start DocGen](#start-docgen)
@@ -44,21 +44,25 @@ To see a finished document, choose **File > Open Set...** and open
 | 1 | Menu bar | All commands. **+** adds files; the trash can clears everything. |
 | 2 | Document title | The title at the top of the exported document. |
 | 3 | Outline | Your sections in order, indented by level. Quotes and boxes are marked. |
-| 4 | Preview | How the exported Markdown file will look. Drag its left edge to resize it. |
+| 4 | Preview and Edit Text | How the exported Markdown file will look, or the text of the selected section. Drag the left edge to resize this area. |
 | 5 | Section settings | Headline, level and type of the selected section, and **Remove**. |
 
 Click a section in the outline to change its settings and to see it in the preview.
+Double-click it to edit its text.
 Point at it to see which file it came from.
 
 ## Create a document
 
-### 1. Add text files
+### 1. Add sections
 
 Drop files from your file manager anywhere in the window, or click **Add Files...**
 and pick one or more. Once you have sections, use **+** or **Edit > Add Files...**
 to add more. Files must be plain text in UTF-8.
 
 ![Empty window with the Add Files button](images/empty_window.png)
+
+To write a section yourself, choose **Edit > New Section** or press **Ctrl+N**. It
+goes below the selected section and its subsections.
 
 ### 2. Set the title and headlines
 
@@ -93,7 +97,16 @@ A section takes its subsections along. These are the sections directly below it 
 are indented further. You can also move the selected section with **Alt+Up** and
 **Alt+Down**.
 
-### 4. Export
+### 4. Edit the text
+
+Double-click a section, or select it and click **Edit Text**. You can use Markdown,
+for example `**bold**` or `* list item`. Click **Preview** to see the result.
+
+![Editing the text of a section](images/edit_text.png)
+
+Editing changes the text in your document only, not the file it came from.
+
+### 5. Export
 
 Choose **File > Export Markdown...** or **File > Export AsciiDoc...** and pick where
 to put the file. If you have unsaved changes, DocGen first asks whether to save the
@@ -150,16 +163,19 @@ if you want to make changes later.
 | Ctrl+E | Export Markdown |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+Z | Redo |
+| Ctrl+N | New Section |
 | Ctrl+Q | Quit |
 | Alt+Up, Alt+Down | Move the selected section |
 | Delete | Remove the selected section |
+| Enter | Edit the text of the selected section |
 
-The last two work while the outline is active, so click a section first.
+The last three work while the outline is active, so click a section first.
 
 ## Good to know
 
 - **Text is copied when you add a file.** Later changes to the file do not reach
-  the set. To update a section, remove it and add the file again.
+  the set, and your edits do not reach the file. To bring in a new version of a file,
+  add it again and remove the old section.
 - **The preview shows the Markdown export**, in a style similar to GitHub's. Other
   programs may use different fonts and colours, and AsciiDoc export can look
   different, for example for boxes.

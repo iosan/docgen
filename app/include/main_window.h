@@ -54,6 +54,8 @@ private:
     GtkWidget* headline_entry_ = nullptr;
     GtkWidget* level_combo_ = nullptr;
     GtkWidget* type_combo_ = nullptr;
+    GtkWidget* pages_ = nullptr;     // Preview and text editor
+    GtkWidget* text_view_ = nullptr; // Text of the selected section
     WebKitWebView* preview_web_view_;
     std::string preview_body_;      // HTML the preview should show
     std::string preview_base_uri_;  // Folder that relative image paths refer to
@@ -64,12 +66,15 @@ private:
     void createUI();
     GtkWidget* createHint();
     GtkWidget* createSectionBar();
+    GtkWidget* createPages();
     GtkWidget* createPreview();
+    GtkWidget* createEditor();
     void updatePreview();
     void sendPreviewBody();
     void scrollPreviewTo(int index);
 
     // ----- Menu Callbacks (static for GTK compatibility) -----
+    static void onNewSection(GtkMenuItem* item, gpointer user_data);
     static void onAddSection(GtkMenuItem* item, gpointer user_data);
     static void onSave(GtkMenuItem* item, gpointer user_data);
     static void onSaveAs(GtkMenuItem* item, gpointer user_data);
@@ -95,6 +100,8 @@ private:
     void selectSection(int index);
     void moveSection(size_t index, size_t before);
     void removeSection(int index);
+    void newSection();
+    void editText();
 
     void restoreState(const std::string& state);
     void resetHistory(); // The current state becomes the saved one

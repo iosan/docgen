@@ -102,6 +102,7 @@ void MainWindow::createMenuBar() {
         static_cast<MainWindow*>(data)->redo();
     }, GDK_KEY_z, ctrl_shift);
     add_separator(edit_menu);
+    add_item(edit_menu, "New Section", onNewSection, GDK_KEY_n, ctrl);
     add_item(edit_menu, "Add Files...", onAddSection);
     add_separator(edit_menu);
     add_item(edit_menu, "Clear All", onClearAll);
@@ -176,7 +177,7 @@ void MainWindow::createUI() {
     // Right: preview. The divider is draggable.
     GtkWidget* paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_paned_pack1(GTK_PANED(paned), left, FALSE, FALSE);
-    gtk_paned_pack2(GTK_PANED(paned), createPreview(), TRUE, FALSE);
+    gtk_paned_pack2(GTK_PANED(paned), createPages(), TRUE, FALSE);
     gtk_paned_set_position(GTK_PANED(paned), 380);
     gtk_box_pack_start(GTK_BOX(main_vbox_), paned, TRUE, TRUE, 0);
     
@@ -186,6 +187,7 @@ void MainWindow::createUI() {
         selectSection(index);
         scrollPreviewTo(index);
     };
+    outline_.on_activate = [this](int) { editText(); };
     outline_.on_move = [this](size_t index, size_t before) { moveSection(index, before); };
     outline_.on_step = [this](int index, bool up) { moveSection(index, document_.stepTarget(index, up)); };
     outline_.on_remove = [this](int index) { removeSection(index); };
@@ -284,7 +286,47 @@ GtkWidget* MainWindow::createSectionBar() {
     return section_bar_;
 }
 
-GtkWidget* MainWindow::createPreview() {
+static std::string bufferText(GtkTextBuffer* buffer) {
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    gchar* text = gtk_text_buffer_get_text(buffer, &start, &end, TRUE);
+    std::string result = text;
+    g_free(text);
+    return result;
+}
+
+// Replaces only the part that differs, which keeps the cursor close to the change
+static void setBufferText(GtkTextBuffer* buffer, const std::string& text) {
+    const std::string old = bufferText(buffer);
+    if (text == old) return;
+    
+    const size_t shorter = std::min(old.size(), text.size());
+    size_t same_start = 0;
+    while (same_start < shorter && old[same_start] == text[same_start]) ++same_start;
+    size_t same_end = 0;
+    while (same_end < shorter - same_start &&
+           old[old.size() - 1 - same_end] == text[text.size() - 1 - same_end]) ++same_end;
+    
+    // Do not split characters that take several bytes
+    auto inside_character = [](const std::string& s, size_t i) {
+        return i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80;
+    };
+    while (same_start > 0 && (inside_character(old, same_start) || inside_character(text, same_start))) --same_start;
+    while (same_end > 0 && inside_character(old, old.size() - same_end)) --same_end;
+    
+    const glong from = g_utf8_strlen(old.c_str(), static_cast<gssize>(same_start));
+    const glong to = g_utf8_strlen(old.c_str(), static_cast<gssize>(old.size() - same_end));
+    GtkTextIter start, end;
+    gtk_text_buffer_get_iter_at_offset(buffer, &start, static_cast<gint>(from));
+    gtk_text_buffer_get_iter_at_offset(buffer, &end, static_cast<gint>(to));
+    gtk_text_buffer_delete(buffer, &start, &end);
+    gtk_text_buffer_insert(buffer, &start, text.c_str() + same_start,
+                           static_cast<gint>(text.size() - same_end - same_start));
+    gtk_text_buffer_place_cursor(buffer, &start);
+}
+
+// The preview and the text editor share the same space
+GtkWidget* MainWindow::createPages() {
     GtkWidget* frame = gtk_frame_new(NULL);
     gtk_style_context_add_class(gtk_widget_get_style_context(frame), "panel");
     gtk_widget_set_margin_start(frame, 6);
@@ -295,23 +337,57 @@ GtkWidget* MainWindow::createPreview() {
     GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(frame), vbox);
     
-    GtkWidget* title = gtk_label_new("Preview");
-    PangoAttrList* attrs = pango_attr_list_new();
-    pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_SEMIBOLD));
-    pango_attr_list_insert(attrs, pango_attr_scale_new(0.9));
-    gtk_label_set_attributes(GTK_LABEL(title), attrs);
-    pango_attr_list_unref(attrs);
-    gtk_widget_set_halign(title, GTK_ALIGN_START);
-    gtk_widget_set_margin_start(title, 12);
-    gtk_widget_set_margin_top(title, 8);
-    gtk_widget_set_margin_bottom(title, 4);
-    gtk_box_pack_start(GTK_BOX(vbox), title, FALSE, FALSE, 0);
+    pages_ = gtk_stack_new();
+    gtk_stack_add_titled(GTK_STACK(pages_), createPreview(), "preview", "Preview");
+    gtk_stack_add_titled(GTK_STACK(pages_), createEditor(), "text", "Edit Text");
+    gtk_widget_show_all(pages_);
+    g_signal_connect(pages_, "notify::visible-child", G_CALLBACK(+[](GObject* stack, GParamSpec*, gpointer data) {
+        // After editing, show the edited section
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "preview") == 0) {
+            window->scrollPreviewTo(window->selected_);
+        }
+    }), this);
     
+    GtkWidget* switcher = gtk_stack_switcher_new();
+    gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(pages_));
+    gtk_widget_set_halign(switcher, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(switcher, 8);
+    gtk_widget_set_margin_bottom(switcher, 8);
+    gtk_box_pack_start(GTK_BOX(vbox), switcher, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vbox), pages_, TRUE, TRUE, 0);
+    return frame;
+}
+
+GtkWidget* MainWindow::createEditor() {
+    text_view_ = gtk_text_view_new();
+    gtk_widget_set_name(text_view_, "text");
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(text_view_), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text_view_), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(text_view_), 16);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(text_view_), 16);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(text_view_), 8);
+    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(text_view_), 8);
+    gtk_drag_dest_unset(text_view_);  // Let the window handle dropped files
+    
+    g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view_)), "changed",
+                     G_CALLBACK(+[](GtkTextBuffer* buffer, gpointer data) {
+        MainWindow* window = static_cast<MainWindow*>(data);
+        if (window->updating_ || window->selected_ < 0) return;
+        window->document_.sections[window->selected_].content = bufferText(buffer);
+        window->markChanged();
+    }), this);
+    
+    GtkWidget* scrolled = gtk_scrolled_window_new(NULL, NULL);
+    gtk_container_add(GTK_CONTAINER(scrolled), text_view_);
+    return scrolled;
+}
+
+GtkWidget* MainWindow::createPreview() {
     preview_web_view_ = WEBKIT_WEB_VIEW(webkit_web_view_new());
     // Never run scripts from imported text; sendPreviewBody() still can
     webkit_settings_set_enable_javascript_markup(webkit_web_view_get_settings(preview_web_view_), FALSE);
     gtk_drag_dest_unset(GTK_WIDGET(preview_web_view_));  // Let the window handle dropped files
-    gtk_box_pack_start(GTK_BOX(vbox), GTK_WIDGET(preview_web_view_), TRUE, TRUE, 0);
     
     g_signal_connect(preview_web_view_, "load-changed",
                      G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, gpointer data) {
@@ -336,7 +412,7 @@ GtkWidget* MainWindow::createPreview() {
     // Loaded once; a file:// address lets it show local images
     webkit_web_view_load_html(preview_web_view_, previewPage().c_str(), "file:///");
     
-    return frame;
+    return GTK_WIDGET(preview_web_view_);
 }
 
 void MainWindow::show() {
@@ -348,6 +424,11 @@ std::string MainWindow::getDocumentTitle() const {
 }
 
 // Static callback implementations
+void MainWindow::onNewSection(GtkMenuItem* item, gpointer user_data) {
+    (void)item;
+    static_cast<MainWindow*>(user_data)->newSection();
+}
+
 void MainWindow::onAddSection(GtkMenuItem* item, gpointer user_data) {
     (void)item;
     MainWindow* window = static_cast<MainWindow*>(user_data);
@@ -682,7 +763,39 @@ bool MainWindow::promptSaveIfNeeded() {
 // ----- Section Operations -----
 void MainWindow::selectSection(int index) {
     selected_ = index;
+    last_change_time_ = 0;  // Edits to different sections are separate undo steps
     refresh();
+    
+    // Show the text from the beginning
+    GtkTextBuffer* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view_));
+    GtkTextIter start;
+    gtk_text_buffer_get_start_iter(buffer, &start);
+    gtk_text_buffer_place_cursor(buffer, &start);
+    gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(text_view_), gtk_text_buffer_get_insert(buffer), 0, FALSE, 0, 0);
+}
+
+void MainWindow::editText() {
+    gtk_stack_set_visible_child_name(GTK_STACK(pages_), "text");
+    gtk_widget_grab_focus(text_view_);
+}
+
+// Adds an empty section after the selected one and its subsections
+void MainWindow::newSection() {
+    Section section;
+    section.name = "New section";
+    size_t index = document_.sections.size();
+    if (selected_ >= 0) {
+        index = document_.subtreeEnd(static_cast<size_t>(selected_));
+        section.level = document_.sections[selected_].level;
+    }
+    document_.sections.insert(document_.sections.begin() + static_cast<std::ptrdiff_t>(index), section);
+    selected_ = static_cast<int>(index);
+    last_change_time_ = 0;
+    markChanged();
+    last_change_time_ = 0;
+    
+    gtk_stack_set_visible_child_name(GTK_STACK(pages_), "text");
+    gtk_widget_grab_focus(headline_entry_);
 }
 
 void MainWindow::moveSection(size_t index, size_t before) {
@@ -706,9 +819,10 @@ void MainWindow::markChanged() {
     
     // Typing quickly counts as one undo step
     const gint64 now = g_get_monotonic_time();
+    GtkWidget* focus = gtk_window_get_focus(getWindow());
     const bool continues_last_change = !undo_states_.empty() && redo_states_.empty() &&
                                        now - last_change_time_ < G_USEC_PER_SEC &&
-                                       GTK_IS_ENTRY(gtk_window_get_focus(getWindow()));
+                                       (GTK_IS_ENTRY(focus) || GTK_IS_TEXT_VIEW(focus));
     if (!continues_last_change) {
         const size_t max_undo_steps = 50;
         if (undo_states_.size() == max_undo_steps) undo_states_.erase(undo_states_.begin());
@@ -737,12 +851,22 @@ void MainWindow::redo() {
 }
 
 void MainWindow::restoreState(const std::string& state) {
+    const std::vector<Section> old_sections = document_.sections;
     document_ = Document::parse(state);
-    const int count = static_cast<int>(document_.sections.size());
-    selected_ = std::min(std::max(selected_, 0), count - 1);
+    const std::vector<Section>& sections = document_.sections;
+    
+    // Select the first section that changed
+    size_t changed = 0;
+    while (changed < sections.size() && changed < old_sections.size() &&
+           sections[changed] == old_sections[changed]) ++changed;
+    const bool only_title_changed = changed == sections.size() && changed == old_sections.size();
+    if (!only_title_changed) selected_ = static_cast<int>(changed);
+    selected_ = std::min(selected_, static_cast<int>(sections.size()) - 1);
     state_ = state;
     last_change_time_ = 0;
     refresh();
+    gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(text_view_),
+        gtk_text_buffer_get_insert(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view_))));
 }
 
 void MainWindow::resetHistory() {
@@ -771,6 +895,8 @@ void MainWindow::refresh() {
     gtk_combo_box_set_active(GTK_COMBO_BOX(level_combo_), section.level - 1);
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(type_combo_), section.type.c_str());
     gtk_widget_set_sensitive(section_bar_, selected_ >= 0);
+    setBufferText(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view_)), section.content);
+    gtk_widget_set_sensitive(text_view_, selected_ >= 0);
     
     outline_.update(document_, selected_);
     gtk_stack_set_visible_child_name(GTK_STACK(sections_stack_), document_.sections.empty() ? "hint" : "sections");

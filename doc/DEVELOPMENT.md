@@ -58,7 +58,7 @@ out `main.cpp`, because no test runs it. Pull requests should keep coverage abov
 
 ## Check the window by hand
 
-The tests cover the document, the outline, the section settings, saving, exporting
+The tests cover the document, the outline, the section settings, text editing, saving, exporting
 and undo, but not dragging. After changing the window, check at least:
 
 1. Open `examples/example_set1.docgenset`, then quit. There is no save prompt.
@@ -70,7 +70,7 @@ and undo, but not dragging. After changing the window, check at least:
    `examples/example_set1.md`.
 5. Run `./build/docgen examples/text1.txt` while DocGen is open. The file is added
    in the existing window.
-6. Drop files from a file manager on the outline and on the preview.
+6. Drop files from a file manager on the outline, the preview and the text editor.
 7. Drag a section with subsections to the end of the outline, then undo it.
 
 ## Common changes

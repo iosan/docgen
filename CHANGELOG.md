@@ -5,6 +5,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- The text of a section can be edited in the **Edit Text** tab next to the preview.
+  Double-clicking a section opens it.
+- **New Section** (Ctrl+N) adds an empty section to write in.
 - An outline shows all sections indented by level. Dragging a section takes its
   subsections along, and selecting one scrolls the preview to it.
 - Alt+Up and Alt+Down move the selected section, Delete removes it.
@@ -22,6 +25,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - User guide, file format reference and development guide in `doc/`.
 
 ### Changed
+- Undo and Redo select the section that changed.
 - The outline replaces the section order bar and the section cards. Headline, level
   and type of the selected section are set at the bottom of the window.
 - AsciiDoc export leaves out the heading of sections without a headline, like

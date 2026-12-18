@@ -17,6 +17,11 @@ struct Section {
     int level = 1;              // 1, 2 or 3
     std::string type = "text";  // "text", "quote" or "box"
     std::string content;
+
+    bool operator==(const Section& other) const {
+        return name == other.name && headline == other.headline && level == other.level &&
+               type == other.type && content == other.content;
+    }
 };
 
 class Document {

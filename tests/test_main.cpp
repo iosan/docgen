@@ -339,6 +339,20 @@ protected:
         }
         return result;
     }
+    GtkTextBuffer* textBuffer() { return gtk_text_view_get_buffer(GTK_TEXT_VIEW(named("text"))); }
+    std::string text() {
+        GtkTextIter start, end;
+        gtk_text_buffer_get_bounds(textBuffer(), &start, &end);
+        gchar* string = gtk_text_buffer_get_text(textBuffer(), &start, &end, TRUE);
+        std::string result = string;
+        g_free(string);
+        return result;
+    }
+    void type(const char* string) { gtk_text_buffer_insert_at_cursor(textBuffer(), string, -1); }
+    std::string page() {
+        GtkWidget* stack = gtk_widget_get_ancestor(named("text"), GTK_TYPE_STACK);
+        return gtk_stack_get_visible_child_name(GTK_STACK(stack));
+    }
     void select(int index) {
         gtk_list_box_select_row(outline(), gtk_list_box_get_row_at_index(outline(), index));
     }
@@ -629,6 +643,123 @@ TEST_F(MainWindowTest, ExportCanBeCancelled) {
     chooseMenuItem("Export Markdown...");  // Chooser cancelled
     EXPECT_EQ(choosers_answered, 1);
     EXPECT_TRUE(window->hasUnsavedChanges());
+}
+
+TEST_F(MainWindowTest, EditTextAndUndo) {
+    openOutline();
+    EXPECT_EQ(text(), "Content");
+    gtk_widget_grab_focus(named("text"));
+    
+    select(1);
+    type("New ");  // The cursor starts at the beginning
+    type("\xC3\xA4 ");
+    EXPECT_EQ(text(), "New \xC3\xA4 Content");
+    select(2);
+    EXPECT_EQ(text(), "Content");
+    type("Other ");
+    
+    ASSERT_TRUE(window->save());
+    Document saved;
+    ASSERT_TRUE(saved.loadFromFile(set_file));
+    EXPECT_EQ(saved.sections[0].content, "Content");
+    EXPECT_EQ(saved.sections[1].content, "New \xC3\xA4 Content");
+    EXPECT_EQ(saved.sections[2].content, "Other Content");
+    
+    window->undo();
+    EXPECT_EQ(text(), "Content");
+    select(0);
+    window->undo();  // Typing is one step, and undo shows where it happened
+    EXPECT_EQ(headline(), "Beta");
+    EXPECT_EQ(text(), "Content");
+    window->redo();
+    EXPECT_EQ(text(), "New \xC3\xA4 Content");
+}
+
+TEST_F(MainWindowTest, UndoHandlesSharedBytesOfDifferentCharacters) {
+    openOutline();
+    gtk_widget_grab_focus(named("text"));
+    gtk_text_buffer_set_text(textBuffer(), "x\xC3\xA4y", -1);
+    select(1);
+    select(0);
+    gtk_text_buffer_set_text(textBuffer(), "x\xC3\xB6y", -1);  // Same first byte
+    window->undo();
+    EXPECT_EQ(text(), "x\xC3\xA4y");
+    select(1);
+    select(0);
+    gtk_text_buffer_set_text(textBuffer(), "x\xC4\xA4y", -1);  // Same last byte
+    window->undo();
+    EXPECT_EQ(text(), "x\xC3\xA4y");
+}
+
+TEST_F(MainWindowTest, EditedTextSurvivesUndoAndSave) {
+    const std::string texts[] = {"", "\n", "Line\n", "Line\n\n", "\n\n\tLine  \n", "[END_SECTION]\n[SECTION]", "a\r\nb\r\n"};
+    for (const std::string& edited : texts) {
+        SCOPED_TRACE(edited);
+        answer = GTK_RESPONSE_NO;
+        openOutline();
+        select(1);
+        gtk_text_buffer_set_text(textBuffer(), edited.c_str(), -1);
+        gtk_entry_set_text(GTK_ENTRY(named("headline")), "Changed");
+        window->undo();
+        EXPECT_EQ(text(), edited);
+        
+        ASSERT_TRUE(window->save());
+        Document saved;
+        ASSERT_TRUE(saved.loadFromFile(set_file));
+        EXPECT_EQ(saved.sections[1].content, edited);
+        EXPECT_EQ(saved.sections.size(), 3u);
+    }
+}
+
+TEST_F(MainWindowTest, ActivatingSectionOpensEditor) {
+    openOutline();
+    EXPECT_EQ(page(), "preview");
+    g_signal_emit_by_name(outline(), "row-activated", gtk_list_box_get_row_at_index(outline(), 1));
+    EXPECT_EQ(page(), "text");
+}
+
+TEST_F(MainWindowTest, DoubleClickMovesFocusToEditor) {
+    openOutline();
+    window->show();  // Mouse events need a visible window
+    runMainLoop(200);
+    GtkWidget* row = GTK_WIDGET(gtk_list_box_get_row_at_index(outline(), 1));
+    GtkAllocation allocation;
+    gtk_widget_get_allocation(row, &allocation);
+    const GdkEventType types[] = {GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE, GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE};
+    guint32 time = 1000;
+    for (GdkEventType type : types) {
+        GdkEvent* event = gdk_event_new(type);
+        event->button.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(GTK_WIDGET(outline()))));
+        event->button.time = time += 50;
+        event->button.button = 1;
+        event->button.state = type == GDK_BUTTON_RELEASE ? GDK_BUTTON1_MASK : 0;
+        event->button.x = allocation.x + 30;
+        event->button.y = allocation.y + allocation.height / 2;
+        gdk_event_set_device(event, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default())));
+        gtk_main_do_event(event);
+        gdk_event_free(event);
+    }
+    EXPECT_EQ(headline(), "Beta");
+    EXPECT_EQ(page(), "text");
+    EXPECT_EQ(gtk_window_get_focus(window->getWindow()), named("text"));
+}
+
+TEST_F(MainWindowTest, NewSection) {
+    chooseMenuItem("New Section");
+    EXPECT_EQ(rows(), "New section");
+    EXPECT_EQ(page(), "text");
+    EXPECT_TRUE(window->hasUnsavedChanges());
+    
+    answer = GTK_RESPONSE_NO;
+    openOutline();
+    select(0);
+    chooseMenuItem("New Section");  // After the subsections
+    gtk_entry_set_text(GTK_ENTRY(named("headline")), "Delta");
+    EXPECT_EQ(rows(), "Alpha|Beta|Delta|Gamma");
+    EXPECT_EQ(gtk_combo_box_get_active(GTK_COMBO_BOX(named("level"))), 0);
+    EXPECT_EQ(text(), "");
+    window->undo();
+    EXPECT_EQ(rows(), "Alpha|Beta|New section|Gamma");
 }
 
 // Runs the preview until it shows the document

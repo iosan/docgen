@@ -24,12 +24,12 @@ See `doc/images/architecture.puml` for the latest PlantUML diagram. Render it wi
 
 ### MainWindow
 - Owns the `Document` and is the only class that changes it
-- Creates the window, menus, section settings and preview
+- Creates the window, menus, section settings, preview and text editor
 - Handles files, undo, and unsaved changes
 
 ### OutlineView
 - Shows the sections as an indented list
-- Reports selecting, dragging and keyboard commands to `MainWindow` through callbacks
+- Reports selecting, double-clicks, dragging and keyboard commands to `MainWindow` through callbacks
 
 ### markdown_html
 - Converts Markdown to HTML with MD4C and provides the preview page
@@ -47,7 +47,7 @@ flowchart LR
     M --> C[markChanged: keep undo step]
     C --> R[refresh]
     R --> O[Outline]
-    R --> S[Title and section settings]
+    R --> S[Title, section settings and text]
     R --> P[toMarkdown]
     P --> H[markdownToHtml]
     H --> W[Preview]
@@ -61,6 +61,10 @@ so that filling a field does not count as an edit.
 compares it with the previous state and keeps the old one for undo, which parses that
 text again. The set counts as unsaved while the current state differs from the last
 saved one, so undoing every change clears the mark.
+
+Typing without a pause of a second counts as one step. Undo selects the first section
+that changed. `setBufferText()` replaces only the part of the text that differs, which
+puts the cursor where the change was.
 
 ### Preview
 The preview renders the same text that Markdown export writes. `markdownToHtml()`

@@ -6,6 +6,7 @@ A modern C++/GTK3 document generator with hierarchical section management, Markd
 
 ## Features
 - Outline with three headline levels; sections move together with their subsections
+- Text editor for sections, next to the preview
 - Undo, keyboard shortcuts, and adding files by drag and drop
 - Markdown and AsciiDoc export
 - Live preview of the exported Markdown (WebKit2GTK)
