@@ -23,10 +23,15 @@ package "DocGen Application" {
         +show(): void
         +getWindow(): GtkWindow*
         +getDocumentTitle(): string
+        +openFile(filepath): void
         -createMenuBar(): void
         -createUI(): void
         -updatePreview(): void
-        -convertAsciiDocToHTML(asciidoc): string
+        -createPreview(): GtkWidget*
+        -sendPreviewBody(): void
+        -saveSet(): bool
+        -loadSet(filepath): void
+        -addTextFile(filepath): void
         -promptSaveIfNeeded(): bool
         -updateTitle(): void
         // Static menu callbacks
@@ -66,7 +71,7 @@ package "DocGen Application" {
         +hasContent(): bool
         +getLoadedDocumentTitle(): string
         +getSectionAt(index): TextSection*
-        +saveToFile(filepath): bool
+        +saveToFile(filepath, title): bool
         +loadFromFile(filepath): bool
         +getSectionsInOrder(): vector<pair<string,string>>
         +generateAsciiDoc(title): string
