@@ -25,6 +25,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - User guide, file format reference and development guide in `doc/`.
 
 ### Changed
+- Markdown export writes boxes as GitHub notes (`> [!NOTE]`) instead of code blocks,
+  so long lines wrap and formatting works. Boxes that hold program code need
+  ```` ``` ```` lines around it to keep its line breaks.
 - Undo and Redo select the section that changed.
 - The outline replaces the section order bar and the section cards. Headline, level
   and type of the selected section are set at the bottom of the window.

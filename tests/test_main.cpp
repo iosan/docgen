@@ -206,9 +206,12 @@ TEST(DocumentTest, MarkdownExport) {
     document.sections = {makeSection("One", 1), makeSection("Two", 2, "quote", "a\nb"),
                          makeSection("Three", 3, "box"), makeSection("", 1)};
     EXPECT_EQ(document.toMarkdown(),
-              "# Doc\n\n## One\n\nContent\n\n### Two\n\n> a\n> b\n\n#### Three\n\n```\nContent\n```\n\nContent\n\n");
+              "# Doc\n\n## One\n\nContent\n\n### Two\n\n> a\n> b\n\n#### Three\n\n> [!NOTE]\n>\n> Content\n\nContent\n\n");
     EXPECT_EQ(document.toMarkdown(1), "# Doc\n\n## One\n\nContent\n\n");
     EXPECT_EQ(Document().toMarkdown(), "# Default title\n\n");
+    
+    document.sections = {makeSection("", 1, "box", "---\n\n**b**"), makeSection("Empty", 1, "box", " \n")};
+    EXPECT_EQ(document.toMarkdown(), "# Doc\n\n> [!NOTE]\n>\n> ---\n> \n> **b**\n\n## Empty\n\n");
 }
 
 TEST(DocumentTest, AsciiDocExport) {
@@ -222,6 +225,17 @@ TEST(DocumentTest, AsciiDocExport) {
 }
 
 // Markdown Preview Tests
+TEST(MarkdownHtmlTest, RendersAlerts) {
+    const std::string note = "<blockquote class=\"alert Note\">\n<p class=\"alert-title\">Note</p>\n";
+    EXPECT_EQ(markdownToHtml("> [!NOTE]\n>\n> **b**\n"), note + "<p><strong>b</strong></p>\n</blockquote>\n");
+    EXPECT_EQ(markdownToHtml("> [!NOTE]\n> text\n"), note + "<p>text</p>\n</blockquote>\n");
+    EXPECT_NE(markdownToHtml("> [!TIP]\n> a\n\n> [!TIP]\n> b\n").rfind("alert Tip"), std::string::npos);
+    // Like GitHub, leave these alone
+    for (const char* plain : {"> [!NOTE]\n", "> [!NOTE] text\n", "> [!OTHER]\n> text\n", "[!NOTE]\ntext\n"}) {
+        EXPECT_EQ(markdownToHtml(plain).find("alert"), std::string::npos) << plain;
+    }
+}
+
 TEST(MarkdownHtmlTest, RendersGitHubMarkdown) {
     std::string html = markdownToHtml(
         "# Title\n\n- **bold** [link](https://example.com)\n\n"

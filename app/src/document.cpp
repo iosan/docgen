@@ -160,6 +160,13 @@ static std::string titleOrDefault(const std::string& title) {
     return title.empty() ? "Default title" : title;
 }
 
+static std::string quoteLines(const std::string& text) {
+    std::istringstream stream(text);
+    std::string result, line;
+    while (std::getline(stream, line)) result += "> " + line + "\n";
+    return result;
+}
+
 std::string Document::toMarkdown(size_t section_count) const {
     std::string result = "# " + titleOrDefault(title) + "\n\n";
     for (size_t i = 0; i < section_count && i < sections.size(); ++i) {
@@ -168,13 +175,13 @@ std::string Document::toMarkdown(size_t section_count) const {
             result += std::string(section.level + 1, '#') + " " + section.headline + "\n\n";
         }
         if (section.type == "quote") {
-            std::istringstream stream(section.content);
-            std::string line;
-            while (std::getline(stream, line)) result += "> " + line + "\n";
-            result += "\n";
+            result += quoteLines(section.content) + "\n";
         } else if (section.type == "box") {
-            // Markdown has no boxes, so use a code block
-            result += "```\n" + section.content + "\n```\n\n";
+            // A GitHub note. The empty line keeps text such as "---" from turning the
+            // marker into a heading. Without any text, the marker itself would show.
+            if (section.content.find_first_not_of(" \t\r\n") != std::string::npos) {
+                result += "> [!NOTE]\n>\n" + quoteLines(section.content) + "\n";
+            }
         } else {
             result += section.content + "\n\n";
         }

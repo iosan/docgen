@@ -123,10 +123,14 @@ Select a section and choose its **Type** at the bottom of the window.
 |---|---|---|---|
 | text | Normal text | Text as is | Text as is |
 | quote | Quotations | Block quote (`>`) | Quote block (`____`) |
-| box | Highlighted text | Code block (```` ``` ````) | Sidebar (`****`) |
+| box | Highlighted text | Note (`> [!NOTE]`) | Sidebar (`****`) |
 
-Markdown has no boxes, so a code block stands in for one. Formatting inside it,
-such as bold text, is shown literally.
+GitHub and several other programs show a Markdown note as a coloured box titled
+"Note". Programs that do not support notes show a block quote starting with
+`[!NOTE]`. An empty box is left out of the Markdown export.
+
+To show program code, use the type **text** and put a line with ```` ``` ```` before
+and after the code.
 
 ## Save and reopen your work
 

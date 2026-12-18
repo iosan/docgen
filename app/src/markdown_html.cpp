@@ -1,5 +1,31 @@
 #include "markdown_html.h"
 #include "md4c-html.h"
+#include <glib.h>
+
+// GitHub shows quotes that start with a marker such as [!NOTE] as coloured boxes
+static void renderAlerts(std::string& html) {
+    const std::string quote = "<blockquote>\n";
+    for (const char* name : {"Note", "Tip", "Important", "Warning", "Caution"}) {
+        gchar* upper = g_ascii_strup(name, -1);
+        const std::string marker = quote + "<p>[!" + upper + "]";
+        g_free(upper);
+        const std::string title = std::string("<blockquote class=\"alert ") + name +
+                                  "\">\n<p class=\"alert-title\">" + name + "</p>\n";
+        size_t pos = 0;
+        while ((pos = html.find(marker, pos)) != std::string::npos) {
+            const size_t after = pos + marker.size();
+            const std::string end = "</p>\n";
+            if (html.compare(after, 1, "\n") == 0) {
+                // The text follows in the same paragraph
+                html.replace(pos, marker.size() + 1, title + "<p>");
+            } else if (html.compare(after, end.size(), end) == 0 &&
+                       html.compare(after + end.size(), 13, "</blockquote>") != 0) {
+                html.replace(pos, marker.size() + end.size(), title);
+            }
+            pos += quote.size();
+        }
+    }
+}
 
 std::string markdownToHtml(const std::string& markdown) {
     std::string html;
@@ -8,6 +34,7 @@ std::string markdownToHtml(const std::string& markdown) {
                 static_cast<std::string*>(output)->append(text, size);
             },
             &html, MD_DIALECT_GITHUB, 0);
+    renderAlerts(html);
     return html;
 }
 
@@ -34,6 +61,12 @@ ul, ol { padding-left: 2em; }
 .task-list-item > p { display: inline; }
 blockquote { padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
 blockquote > :last-child { margin-bottom: 0; }
+.alert { --alert: #0969da; padding: .5em 1em; color: inherit; border-color: var(--alert); }
+.alert-title { color: var(--alert); font-weight: 500; }
+.Tip { --alert: #1a7f37; }
+.Important { --alert: #8250df; }
+.Warning { --alert: #9a6700; }
+.Caution { --alert: #cf222e; }
 code { font-family: monospace; font-size: 85%; background: #eff1f3; padding: .2em .4em; border-radius: 6px; }
 pre { padding: 16px; overflow: auto; line-height: 1.45; background: #f6f8fa; border-radius: 6px; }
 pre code { padding: 0; background: none; }
