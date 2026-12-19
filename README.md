@@ -15,6 +15,14 @@ A modern C++/GTK3 document generator with hierarchical section management, Markd
 - Easy dependency installation script
 
 ## Quick Start
+On Ubuntu, install Git and Make first if you do not have them:
+
+```bash
+sudo apt-get install -y git make
+```
+
+Then, in the project folder:
+
 ```bash
 make install-deps   # Ubuntu: install the required packages
 make run            # build and start DocGen
