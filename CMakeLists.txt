@@ -47,6 +47,8 @@ add_library(text_viewer_lib
     app/src/main_window.cpp
     app/src/markdown_html.cpp
 )
+# Shown in the About dialog
+target_compile_definitions(text_viewer_lib PUBLIC DOCGEN_VERSION="${PROJECT_VERSION}")
 
 # Add executable
 add_executable(${PROJECT_NAME} 

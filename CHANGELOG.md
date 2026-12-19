@@ -52,6 +52,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   added as an empty section.
 
 ### Fixed
+- The About dialog shows the version of the build instead of always "1.0".
 - Scripts in imported text no longer run in the preview.
 - Saving as part of an export no longer drops the document title, or overwrites a
   different set without asking.
