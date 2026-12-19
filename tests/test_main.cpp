@@ -4,7 +4,9 @@
 #include "main_window.h"
 #include "markdown_html.h"
 #include <gtk/gtk.h>
+#include <gdk/gdkx.h>
 #include <glib/gstdio.h>
+#include <unistd.h>
 #include <fstream>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +18,7 @@ public:
     void SetUp() override {
         int argc = 0;
         char** argv = nullptr;
+        gdk_set_allowed_backends("x11,*");  // Prefer X11, see DragTest
         gtk_init(&argc, &argv);
     }
 };
@@ -762,6 +765,209 @@ TEST_F(MainWindowTest, DoubleClickMovesFocusToEditor) {
     EXPECT_EQ(headline(), "Beta");
     EXPECT_EQ(page(), "text");
     EXPECT_EQ(gtk_window_get_focus(window->getWindow()), named("text"));
+}
+
+// ----- Drag and drop -----
+// GTK starts a drag without the mouse on X11 only. The tests then pass the movements
+// and the drop to the outline themselves: real ones would go to the topmost window,
+// which may belong to another test.
+class DragTest : public MainWindowTest {
+protected:
+    GdkDragContext* drag = nullptr;
+    
+    void SetUp() override {
+        MainWindowTest::SetUp();
+        if (!GDK_IS_X11_DISPLAY(gdk_display_get_default())) GTEST_SKIP() << "Needs X11";
+    }
+    void TearDown() override {
+        cancelDrag();
+        MainWindowTest::TearDown();
+    }
+    
+    void showOutline(int section_count) {
+        Document document;
+        for (int i = 0; i < section_count; ++i) {
+            document.sections.push_back(makeSection(std::string(1, static_cast<char>('A' + i)), 1));
+        }
+        ASSERT_TRUE(document.saveToFile(set_file));
+        window->openFile(set_file);
+        window->show();
+        runMainLoop(300);
+    }
+    GtkWidget* row(int index) { return GTK_WIDGET(gtk_list_box_get_row_at_index(outline(), index)); }
+    // A height in the list; `part` is 0 at the top of the row and 1 at its bottom
+    int rowY(int index, double part) {
+        GtkAllocation allocation;
+        gtk_widget_get_allocation(row(index), &allocation);
+        return allocation.y + static_cast<int>(allocation.height * part);
+    }
+    // The drop line, such as "above 1", or "" if there is none
+    std::string line() {
+        std::string result;
+        for (int i = 0; row(i); ++i) {
+            GtkStyleContext* style = gtk_widget_get_style_context(row(i));
+            if (gtk_style_context_has_class(style, "drop-above")) result += "above " + std::to_string(i);
+            if (gtk_style_context_has_class(style, "drop-below")) result += "below " + std::to_string(i);
+        }
+        return result;
+    }
+    
+    void startDrag(GtkWidget* source, const char* target, GdkDragAction action) {
+        GtkTargetEntry entry = {const_cast<gchar*>(target), 0, 0};
+        GtkTargetList* targets = gtk_target_list_new(&entry, 1);
+        GdkEvent* event = gdk_event_new(GDK_BUTTON_PRESS);
+        event->button.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(source)));
+        event->button.button = 1;
+        gdk_event_set_device(event, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default())));
+        // A drag needs the pointer, which a test running at the same time may be using
+        for (int i = 0; i < 100 && !drag; ++i) {
+            drag = gtk_drag_begin_with_coordinates(source, targets, action, 1, event, 5, 5);
+            if (!drag) runMainLoop(100);
+        }
+        gdk_event_free(event);
+        gtk_target_list_unref(targets);
+        ASSERT_NE(drag, nullptr);
+        g_object_ref(drag);
+        // The outline can only answer a drag that is over a window
+        gdk_drag_motion(drag, gtk_widget_get_window(GTK_WIDGET(window->getWindow())), GDK_DRAG_PROTO_ROOTWIN,
+                        0, 0, action, action, GDK_CURRENT_TIME);
+    }
+    void startRowDrag(int index) {
+        startDrag(gtk_bin_get_child(GTK_BIN(row(index))), "DOCGEN_SECTION", GDK_ACTION_MOVE);
+    }
+    void cancelDrag() {
+        if (!drag) return;
+        gtk_drag_cancel(drag);
+        runMainLoop(100);
+        g_clear_object(&drag);
+    }
+    
+    // Returns what a drop would do
+    GdkDragAction dragTo(int y) {
+        gboolean handled = FALSE;
+        g_signal_emit_by_name(outline(), "drag-motion", drag, 50, y, GDK_CURRENT_TIME, &handled);
+        EXPECT_TRUE(handled);
+        return gdk_drag_context_get_selected_action(drag);
+    }
+    void drop(int y, const char* target, guint info, const std::vector<std::string>& uris = {}) {
+        // Only GTK can create selection data, so get it from a clipboard of our own
+        const std::string name = "DOCGEN_TEST_" + std::to_string(getpid());
+        GtkClipboard* clipboard = gtk_clipboard_get(gdk_atom_intern(name.c_str(), FALSE));
+        GtkTargetEntry entry = {const_cast<gchar*>(target), 0, info};
+        auto fill = [](GtkClipboard*, GtkSelectionData* data, guint, gpointer user_data) {
+            std::vector<gchar*> list;
+            for (const std::string& uri : *static_cast<const std::vector<std::string>*>(user_data)) {
+                list.push_back(const_cast<gchar*>(uri.c_str()));
+            }
+            list.push_back(nullptr);
+            if (!gtk_selection_data_set_uris(data, list.data())) {
+                gtk_selection_data_set(data, gtk_selection_data_get_target(data), 8, (const guchar*)"", 1);
+            }
+        };
+        gtk_clipboard_set_with_data(clipboard, &entry, 1, fill, [](GtkClipboard*, gpointer) {},
+                                    const_cast<std::vector<std::string>*>(&uris));
+        GtkSelectionData* data = gtk_clipboard_wait_for_contents(clipboard, gdk_atom_intern(target, FALSE));
+        gtk_clipboard_clear(clipboard);
+        ASSERT_NE(data, nullptr);
+        
+        g_signal_emit_by_name(outline(), "drag-leave", drag, GDK_CURRENT_TIME);  // GTK sends this first
+        g_signal_emit_by_name(outline(), "drag-data-received", drag, 50, y, data, info, GDK_CURRENT_TIME);
+        gtk_selection_data_free(data);
+        
+        // Dropped files are opened when the app is idle, so wait for something less urgent
+        bool done = false;
+        g_idle_add_full(G_PRIORITY_LOW, [](gpointer data) -> gboolean {
+            *static_cast<bool*>(data) = true;
+            return G_SOURCE_REMOVE;
+        }, &done, nullptr);
+        while (!done) g_main_context_iteration(nullptr, TRUE);
+    }
+    void dropSection(int y) { drop(y, "DOCGEN_SECTION", 0); }
+};
+
+TEST_F(DragTest, MovesSection) {
+    showOutline(3);
+    startRowDrag(0);
+    EXPECT_EQ(dragTo(rowY(1, 0.25)), GDK_ACTION_MOVE);
+    EXPECT_EQ(line(), "above 1");
+    dragTo(rowY(1, 0.75));
+    EXPECT_EQ(line(), "above 2");
+    dragTo(rowY(2, 0.75));
+    EXPECT_EQ(line(), "below 2");
+    const int empty_area = rowY(2, 1) + 50;
+    dragTo(empty_area);
+    EXPECT_EQ(line(), "below 2");
+    
+    dropSection(empty_area);
+    EXPECT_EQ(line(), "");
+    EXPECT_EQ(rows(), "B|C|A");
+    EXPECT_EQ(headline(), "A");
+    window->undo();
+    EXPECT_EQ(rows(), "A|B|C");
+}
+
+TEST_F(DragTest, DropsBetweenSections) {
+    showOutline(3);
+    startRowDrag(2);
+    dropSection(rowY(0, 0.75));
+    EXPECT_EQ(rows(), "A|C|B");
+}
+
+TEST_F(DragTest, CancelledDragMovesNothing) {
+    showOutline(3);
+    startRowDrag(2);
+    cancelDrag();
+    
+    // The outline has forgotten the section, so this counts as a drag from elsewhere
+    startDrag(GTK_WIDGET(window->getWindow()), "DOCGEN_SECTION", GDK_ACTION_COPY);
+    EXPECT_EQ(dragTo(rowY(0, 0.25)), GDK_ACTION_COPY);
+    EXPECT_EQ(line(), "");
+    dropSection(rowY(0, 0.25));
+    EXPECT_EQ(rows(), "A|B|C");
+    EXPECT_FALSE(window->hasUnsavedChanges());
+}
+
+TEST_F(DragTest, ScrollsNearTheEdges) {
+    showOutline(26);
+    GtkAdjustment* scroll = gtk_scrolled_window_get_vadjustment(
+        GTK_SCROLLED_WINDOW(gtk_widget_get_ancestor(GTK_WIDGET(outline()), GTK_TYPE_SCROLLED_WINDOW)));
+    const int height = static_cast<int>(gtk_adjustment_get_page_size(scroll));
+    ASSERT_GT(gtk_adjustment_get_upper(scroll), height + 30);
+    startRowDrag(0);
+    dragTo(height / 2);
+    EXPECT_EQ(gtk_adjustment_get_value(scroll), 0);
+    dragTo(height - 5);
+    EXPECT_EQ(gtk_adjustment_get_value(scroll), 15);
+    dragTo(15 + 5);
+    EXPECT_EQ(gtk_adjustment_get_value(scroll), 0);
+}
+
+TEST_F(DragTest, DroppedFilesAreAdded) {
+    showOutline(2);
+    startDrag(GTK_WIDGET(window->getWindow()), "text/uri-list", GDK_ACTION_COPY);
+    EXPECT_EQ(dragTo(rowY(0, 0.25)), GDK_ACTION_COPY);
+    EXPECT_EQ(line(), "");  // Files are added at the end
+    
+    gchar* uri = g_filename_to_uri((std::string(folder) + "/" + text_file).c_str(), nullptr, nullptr);
+    drop(rowY(0, 0.25), "text/uri-list", 1, {"https://example.com/not-a-file", uri});
+    g_free(uri);
+    EXPECT_EQ(rows(), "A|B|Test window");
+    
+    drop(rowY(0, 0.25), "text/uri-list", 1, {"https://example.com/not-a-file"});
+    EXPECT_EQ(rows(), "A|B|Test window");
+    EXPECT_EQ(dialogs_answered, 0);
+}
+
+TEST_F(MainWindowTest, OutlineIgnoresOtherKeys) {
+    openOutline();
+    gboolean handled = TRUE;
+    GdkEvent* event = gdk_event_new(GDK_KEY_PRESS);
+    event->key.keyval = GDK_KEY_Delete;
+    event->key.state = GDK_CONTROL_MASK;
+    g_signal_emit_by_name(outline(), "key-press-event", event, &handled);
+    gdk_event_free(event);
+    EXPECT_FALSE(handled);
+    EXPECT_EQ(rows(), "Alpha|Beta|Gamma");
 }
 
 TEST_F(MainWindowTest, NewSection) {
