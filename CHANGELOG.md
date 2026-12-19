@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- The install instructions for Ubuntu include Git and Make, which a minimal system lacks.
+
 ## [0.9.1] - 2026-12-19
 
 ### Added

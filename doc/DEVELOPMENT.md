@@ -5,14 +5,15 @@ How to build, test and change DocGen. For the code structure, see
 
 ## Requirements
 
-- A C++17 compiler, CMake 3.10 or later, and `pkg-config`
+- A C++17 compiler, Make, CMake 3.10 or later, and `pkg-config`
 - GTK 3 and WebKit2GTK 4.1 development packages
 - Git and network access for the first configure, which downloads GoogleTest
 - Optional: `lcov` for coverage, `xvfb` for testing without a display
 
-On Ubuntu, this installs everything except Git and `xvfb`:
+On Ubuntu, this installs everything except `xvfb`:
 
 ```bash
+sudo apt-get install -y git make
 make install-deps
 ```
 
