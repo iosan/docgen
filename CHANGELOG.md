@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-19
+
 ### Added
 - The text of a section can be edited in the **Edit Text** tab next to the preview.
   Double-clicking a section opens it.
