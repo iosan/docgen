@@ -40,6 +40,9 @@ make test
 The tests open real windows. Without a display, such as on a server or in a
 container, `make test` uses a virtual one, which needs `xvfb`.
 
+They use X11 where possible, also on a Wayland desktop. The drag tests need it and are
+skipped without it.
+
 To run some of the tests, filter by name:
 
 ```bash
@@ -58,8 +61,9 @@ out `main.cpp`, because no test runs it. Pull requests should keep coverage abov
 
 ## Check the window by hand
 
-The tests cover the document, the outline, the section settings, text editing, saving, exporting
-and undo, but not dragging. After changing the window, check at least:
+The tests cover the document, the outline, the section settings, text editing, saving,
+exporting and undo. They also cover dragging in the outline, but not with a real mouse
+or file manager. After changing the window, check at least:
 
 1. Open `examples/example_set1.docgenset`, then quit. There is no save prompt.
 2. Open it again, change a headline and quit. The prompt appears, and **Cancel**
