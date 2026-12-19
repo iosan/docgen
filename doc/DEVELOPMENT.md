@@ -91,6 +91,13 @@ functions.
 Code that changes the document must call `markChanged()` in `MainWindow`. That adds
 an undo step and updates the window.
 
+## Set the version
+
+1. Change the version in `project()` in [`CMakeLists.txt`](../CMakeLists.txt). The
+   **About** dialog shows it.
+2. In the [changelog](../CHANGELOG.md), add a heading with the version and date below
+   "Unreleased".
+
 ## Submit a change
 
 1. Work on a branch and add tests for changed behaviour.

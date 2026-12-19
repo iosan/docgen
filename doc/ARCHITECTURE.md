@@ -99,6 +99,7 @@ docgen/
 │   ├── text_viewer.h       # TextViewer class interface
 │   └── markdown_html.h     # Markdown rendering for the preview
 ├── app/src/
+│   ├── main.cpp            # Starts the application, opens files from the command line
 │   ├── main_window.cpp     # MainWindow implementation
 │   ├── document.cpp        # Outline moves, file format, export
 │   ├── outline_view.cpp    # OutlineView implementation

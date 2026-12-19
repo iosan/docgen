@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(docgen VERSION 1.0.0 LANGUAGES C CXX)
+project(docgen VERSION 0.9.1 LANGUAGES C CXX)
 
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 17)
@@ -47,6 +47,8 @@ add_library(text_viewer_lib
     app/src/main_window.cpp
     app/src/markdown_html.cpp
 )
+# Shown in the About dialog
+target_compile_definitions(text_viewer_lib PUBLIC DOCGEN_VERSION="${PROJECT_VERSION}")
 
 # Add executable
 add_executable(${PROJECT_NAME} 

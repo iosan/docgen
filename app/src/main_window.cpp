@@ -543,7 +543,7 @@ void MainWindow::onAbout(GtkMenuItem* item, gpointer user_data) {
     
     GtkWidget* about_dialog = gtk_about_dialog_new();
     gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(about_dialog), "Doc Generator");
-    gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(about_dialog), "1.0");
+    gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(about_dialog), DOCGEN_VERSION);
     gtk_about_dialog_set_comments(GTK_ABOUT_DIALOG(about_dialog),
                                    "Combines text files into one structured document");
     gtk_window_set_transient_for(GTK_WINDOW(about_dialog), window->getWindow());

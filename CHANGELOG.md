@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-19
+
 ### Added
 - The text of a section can be edited in the **Edit Text** tab next to the preview.
   Double-clicking a section opens it.
@@ -23,6 +25,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tests for saving and loading document titles, content that looks like
   `.docgenset` tags, and malformed headline levels.
 - User guide, file format reference and development guide in `doc/`.
+- A `LICENSE` file with the MIT license that the README already named.
 
 ### Changed
 - Markdown export writes boxes as GitHub notes (`> [!NOTE]`) instead of code blocks,
@@ -49,6 +52,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   added as an empty section.
 
 ### Fixed
+- The About dialog shows the version of the build instead of always "1.0".
 - Scripts in imported text no longer run in the preview.
 - Saving as part of an export no longer drops the document title, or overwrites a
   different set without asking.

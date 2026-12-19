@@ -255,6 +255,7 @@ protected:
     gchar* folder = nullptr;
     gchar* original_folder = nullptr;
     int dialogs_answered = 0;
+    std::string about_version;
     gint answer = GTK_RESPONSE_CANCEL;
     guint timer = 0;
     const std::string set_file = "test_window.docgenset";
@@ -281,6 +282,11 @@ protected:
             for (GList* l = toplevels; l; l = l->next) {
                 if (GTK_IS_FILE_CHOOSER_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
                     self->answerFileChooser(GTK_FILE_CHOOSER(l->data));
+                    break;
+                }
+                if (GTK_IS_ABOUT_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
+                    self->about_version = gtk_about_dialog_get_version(GTK_ABOUT_DIALOG(l->data));
+                    gtk_dialog_response(GTK_DIALOG(l->data), GTK_RESPONSE_CLOSE);
                     break;
                 }
                 if (GTK_IS_MESSAGE_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
@@ -774,6 +780,11 @@ TEST_F(MainWindowTest, NewSection) {
     EXPECT_EQ(text(), "");
     window->undo();
     EXPECT_EQ(rows(), "Alpha|Beta|New section|Gamma");
+}
+
+TEST_F(MainWindowTest, AboutShowsVersion) {
+    chooseMenuItem("About DocGen");
+    EXPECT_EQ(about_version, DOCGEN_VERSION);
 }
 
 // Runs the preview until it shows the document
